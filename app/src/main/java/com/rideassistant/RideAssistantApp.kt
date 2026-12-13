@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.rideassistant.bluetooth.EarbudsMonitor
 import com.rideassistant.data.SampleData
 import com.rideassistant.ui.components.GradientBackground
 import com.rideassistant.ui.connect.ConnectScreen
@@ -21,7 +22,10 @@ import com.rideassistant.ui.theme.RideAssistantTheme
 enum class Screen { Connect, Customize, Ride }
 
 @Composable
-fun RideAssistantApp() {
+fun RideAssistantApp(
+    earbudsMonitor: EarbudsMonitor,
+    onAllowPermissions: () -> Unit,
+) {
     var screen by rememberSaveable { mutableStateOf(Screen.Connect) }
     var wakeWord by rememberSaveable { mutableStateOf(SampleData.WAKE_WORD) }
     val contacts = remember { mutableStateListOf(*SampleData.quickContacts.toTypedArray()) }
@@ -38,6 +42,8 @@ fun RideAssistantApp() {
 
             when (screen) {
                 Screen.Connect -> ConnectScreen(
+                    state = earbudsMonitor.state,
+                    onAllowPermissions = onAllowPermissions,
                     onContinue = { screen = Screen.Customize },
                 )
 

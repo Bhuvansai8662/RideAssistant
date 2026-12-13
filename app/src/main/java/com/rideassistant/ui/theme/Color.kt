@@ -24,3 +24,4 @@ val GlassBorderDim = Color(0x22FFFFFF)
 
 // Status
 val SuccessGreen = Color(0xFF34C759)
+val WarningOrange = Color(0xFFFF9F43)

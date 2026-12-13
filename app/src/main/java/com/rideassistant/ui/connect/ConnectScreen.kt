@@ -1,9 +1,10 @@
 // Screen 1: "Check Your Earbuds".
-// Shows whether Bluetooth, the earbuds and the mic are ready, then lets you continue.
-// For now the three checks are sample values; real detection comes with the bluetooth/ package.
+// Shows whether Bluetooth, the earbuds and the mic are ready (real values from EarbudsMonitor),
+// tells the user what to fix if something is missing, and enables Continue when all is ready.
 package com.rideassistant.ui.connect
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.Icon
@@ -35,7 +37,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import com.rideassistant.bluetooth.EarbudsState
 import com.rideassistant.ui.components.GlassButton
 import com.rideassistant.ui.components.GlassCard
 import com.rideassistant.ui.components.GlassIconCircle
@@ -44,9 +48,14 @@ import com.rideassistant.ui.theme.GlowBlue
 import com.rideassistant.ui.theme.RideText
 import com.rideassistant.ui.theme.SuccessGreen
 import com.rideassistant.ui.theme.TextPrimary
+import com.rideassistant.ui.theme.WarningOrange
 
 @Composable
-fun ConnectScreen(onContinue: () -> Unit) {
+fun ConnectScreen(
+    state: EarbudsState,
+    onAllowPermissions: () -> Unit,
+    onContinue: () -> Unit,
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -67,18 +76,34 @@ fun ConnectScreen(onContinue: () -> Unit) {
             Spacer(Modifier.height(6.dp))
             Text("Your hands-free riding companion", style = RideText.Caption, textAlign = TextAlign.Center)
             Spacer(Modifier.height(24.dp))
-            EarbudsCheckCard()
+            EarbudsCheckCard(state)
+            Spacer(Modifier.height(16.dp))
+            FixHint(state = state, onAllowPermissions = onAllowPermissions)
         }
 
         Spacer(Modifier.height(16.dp))
-        GlassButton(text = "Continue", onClick = onContinue)
-        Spacer(Modifier.height(18.dp))
+        GlassButton(text = "Continue", onClick = onContinue, enabled = state.allReady)
+
+        // Escape hatch so the app can still be tried without earbuds (e.g. when testing at a desk)
+        if (!state.allReady) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Skip for now",
+                style = RideText.Caption.copy(textDecoration = TextDecoration.Underline),
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .clickable(onClick = onContinue)
+                    .padding(6.dp),
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
         PageDots(currentPage = 0, pageCount = 3, modifier = Modifier.align(Alignment.CenterHorizontally))
         Spacer(Modifier.height(16.dp))
     }
 }
 
-/** Round logo at the top: a microphone inside a glowing ring. */
+/** Round logo at the top: a microphone on a glass circle. */
 @Composable
 private fun AppLogo() {
     GlassIconCircle(
@@ -91,7 +116,7 @@ private fun AppLogo() {
 
 /** The big glass card with the earbuds picture and the three checks. */
 @Composable
-private fun EarbudsCheckCard() {
+private fun EarbudsCheckCard(state: EarbudsState) {
     GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 32.dp) {
         Column(
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 22.dp),
@@ -102,13 +127,60 @@ private fun EarbudsCheckCard() {
             Text("Check Your Earbuds", style = RideText.CardTitle)
             Spacer(Modifier.height(16.dp))
 
-            StatusRow(Icons.Rounded.Bluetooth, "Bluetooth", ok = true)
+            StatusRow(Icons.Rounded.Bluetooth, "Bluetooth", ok = state.bluetoothOn)
             RowDivider()
-            StatusRow(Icons.Rounded.Headphones, "Earbuds Connected", ok = true)
+            StatusRow(
+                icon = Icons.Rounded.Headphones,
+                label = if (state.earbudsConnected) "Earbuds Connected" else "Earbuds Not Connected",
+                ok = state.earbudsConnected,
+                detail = state.earbudsName,
+            )
             RowDivider()
-            StatusRow(Icons.Rounded.Mic, "Mic Ready", ok = true)
+            StatusRow(
+                icon = Icons.Rounded.Mic,
+                label = if (state.micReady) "Mic Ready" else "Mic Not Allowed",
+                ok = state.micReady,
+            )
         }
     }
+}
+
+/**
+ * Tells the user the one most important thing to fix next. Shows nothing when all is ready.
+ * Order matters: the microphone permission comes first because without it nothing else works.
+ */
+@Composable
+private fun FixHint(state: EarbudsState, onAllowPermissions: () -> Unit) {
+    when {
+        !state.micReady -> {
+            HintText("Allow microphone access so I can hear you.")
+            Spacer(Modifier.height(10.dp))
+            GlassCard(
+                modifier = Modifier.height(44.dp),
+                cornerRadius = 22.dp,
+                onClick = onAllowPermissions,
+            ) {
+                Text(
+                    "Allow access",
+                    style = RideText.Body,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 24.dp),
+                )
+            }
+        }
+
+        !state.bluetoothOn && !state.earbudsConnected ->
+            HintText("Turn on Bluetooth and connect your earbuds.")
+
+        !state.earbudsConnected ->
+            HintText("Connect your earbuds in your phone's Bluetooth settings.")
+    }
+}
+
+@Composable
+private fun HintText(text: String) {
+    Text(text, style = RideText.Caption, textAlign = TextAlign.Center)
 }
 
 /**
@@ -135,9 +207,9 @@ private fun EarbudsIllustration() {
     }
 }
 
-/** One line: [icon]  label ............ [green tick] */
+/** One line: [icon]  label (+ small detail) ............ [green tick or orange cross] */
 @Composable
-private fun StatusRow(icon: ImageVector, label: String, ok: Boolean) {
+private fun StatusRow(icon: ImageVector, label: String, ok: Boolean, detail: String? = null) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -146,22 +218,23 @@ private fun StatusRow(icon: ImageVector, label: String, ok: Boolean) {
     ) {
         GlassIconCircle(icon = icon, contentDescription = null, size = 36.dp, iconSize = 18.dp)
         Spacer(Modifier.width(14.dp))
-        Text(label, style = RideText.Body, modifier = Modifier.weight(1f))
-        if (ok) {
-            Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .clip(CircleShape)
-                    .background(SuccessGreen),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = "Ready",
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(label, style = RideText.Body)
+            if (detail != null) Text(detail, style = RideText.Caption)
+        }
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(if (ok) SuccessGreen else WarningOrange),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = if (ok) Icons.Rounded.Check else Icons.Rounded.Close,
+                contentDescription = if (ok) "Ready" else "Not ready",
+                tint = Color.White,
+                modifier = Modifier.size(16.dp),
+            )
         }
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -27,13 +28,15 @@ fun GlassButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     showArrow: Boolean = true,
+    enabled: Boolean = true,
 ) {
     GlassCard(
         modifier = modifier
             .fillMaxWidth()
-            .height(58.dp),
+            .height(58.dp)
+            .alpha(if (enabled) 1f else 0.45f),   // dimmed when it cannot be pressed
         cornerRadius = 29.dp,
-        onClick = onClick,
+        onClick = if (enabled) onClick else null,
     ) {
         Text(text = text, style = RideText.Button, modifier = Modifier.align(Alignment.Center))
         if (showArrow) {

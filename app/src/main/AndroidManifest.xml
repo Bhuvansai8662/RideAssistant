@@ -1,8 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Permissions (microphone, contacts, calls, Bluetooth) are added later,
-         together with the feature that needs each one. -->
+    <!-- Hear the wake word and commands -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Read the name of connected Bluetooth earbuds (Android 12 and newer) -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- Older Android versions use this one for Bluetooth state -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <!-- Contacts, calling and notifications permissions are added later, with their features. -->
 
     <application
         android:allowBackup="true"
