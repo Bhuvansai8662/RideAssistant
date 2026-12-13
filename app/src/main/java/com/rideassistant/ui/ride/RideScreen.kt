@@ -1,0 +1,163 @@
+// Screen 3: "Ride Mode".
+// Glowing voice orb in the middle, and six quick-action tiles underneath.
+// For now the tiles do nothing; each one is connected to its command later (see commands/actions).
+package com.rideassistant.ui.ride
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Navigation
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.TwoWheeler
+import androidx.compose.material.icons.rounded.WbCloudy
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.rideassistant.ui.components.GlassCard
+import com.rideassistant.ui.components.GlassIconCircle
+import com.rideassistant.ui.components.VoiceOrb
+import com.rideassistant.ui.theme.RideText
+import com.rideassistant.ui.theme.SuccessGreen
+import com.rideassistant.ui.theme.TextPrimary
+
+/** One quick-action tile: an icon and a label. */
+private data class QuickAction(val icon: ImageVector, val label: String)
+
+// The six tiles, in reading order (two rows of three).
+private val quickActions = listOf(
+    QuickAction(Icons.Rounded.Navigation, "Navigate"),
+    QuickAction(Icons.Rounded.Call, "Call Contact"),
+    QuickAction(Icons.Rounded.MusicNote, "Music"),
+    QuickAction(Icons.Rounded.WbCloudy, "Weather"),
+    QuickAction(Icons.Rounded.TwoWheeler, "Ride Info"),
+    QuickAction(Icons.AutoMirrored.Rounded.FormatListBulleted, "Quick Note"),
+)
+
+@Composable
+fun RideScreen(
+    wakeWord: String,
+    onOpenMenu: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onQuickAction: (String) -> Unit = {},
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .systemBarsPadding()
+            .padding(horizontal = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.height(12.dp))
+        TopBar(onOpenMenu = onOpenMenu, onOpenSettings = onOpenSettings)
+
+        // The orb and greeting take all the free space and stay centered in it
+        Column(
+            modifier = Modifier.weight(1f),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            VoiceOrb(diameter = 230.dp, listening = true)
+            Spacer(Modifier.height(18.dp))
+            Text(wakeWord, style = RideText.Display, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(4.dp))
+            Text("How can I help you?", style = RideText.Caption, textAlign = TextAlign.Center)
+        }
+
+        QuickActionGrid(onQuickAction = onQuickAction)
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+/** Top row: menu button, "Ride Mode / Listening" in the middle, settings button. */
+@Composable
+private fun TopBar(onOpenMenu: () -> Unit, onOpenSettings: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GlassIconCircle(Icons.Rounded.GridView, "Menu", onClick = onOpenMenu)
+        Column(
+            modifier = Modifier.weight(1f),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("Ride Mode", style = RideText.CardTitle)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(SuccessGreen),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("Listening", style = RideText.Caption)
+            }
+        }
+        GlassIconCircle(Icons.Rounded.Settings, "Settings", onClick = onOpenSettings)
+    }
+}
+
+/** Two rows of three glass tiles. */
+@Composable
+private fun QuickActionGrid(onQuickAction: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        quickActions.chunked(3).forEach { rowActions ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                rowActions.forEach { action ->
+                    ActionTile(
+                        action = action,
+                        onClick = { onQuickAction(action.label) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionTile(action: QuickAction, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    GlassCard(
+        modifier = modifier.height(88.dp),
+        cornerRadius = 22.dp,
+        onClick = onClick,
+    ) {
+        Column(
+            modifier = Modifier.align(Alignment.Center),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(
+                imageVector = action.icon,
+                contentDescription = null,
+                tint = TextPrimary,
+                modifier = Modifier.size(28.dp),
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(action.label, style = RideText.Caption.copy(color = TextPrimary), textAlign = TextAlign.Center)
+        }
+    }
+}
