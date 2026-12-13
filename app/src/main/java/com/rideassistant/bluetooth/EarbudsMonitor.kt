@@ -72,7 +72,9 @@ class EarbudsMonitor(private val context: Context) {
 
     /** Re-reads everything from the phone. Called automatically; also safe to call yourself. */
     fun refresh() {
-        val headset = audioManager.getDevices(AudioManager.GET_DEVICES_ALL)
+        // Ask for both input devices (mics) and output devices (speakers / earbuds)
+        val headset = audioManager
+            .getDevices(AudioManager.GET_DEVICES_INPUTS or AudioManager.GET_DEVICES_OUTPUTS)
             .firstOrNull { it.type in headsetTypes }
 
         state = EarbudsState(
@@ -106,7 +108,9 @@ class EarbudsMonitor(private val context: Context) {
             add(AudioDeviceInfo.TYPE_WIRED_HEADSET)    // wired with mic
             add(AudioDeviceInfo.TYPE_WIRED_HEADPHONES) // wired, no mic
             add(AudioDeviceInfo.TYPE_USB_HEADSET)
-            add(AudioDeviceInfo.TYPE_HEARING_AID)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                add(AudioDeviceInfo.TYPE_HEARING_AID)
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 add(AudioDeviceInfo.TYPE_BLE_HEADSET)  // newer Bluetooth LE earbuds
             }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -69,6 +70,7 @@ fun CustomizeScreen(
         modifier = Modifier
             .fillMaxSize()
             .systemBarsPadding()
+            .imePadding() // lift the screen above the keyboard so the text field stays visible
             .padding(horizontal = 20.dp),
     ) {
         Column(
@@ -108,7 +110,12 @@ fun CustomizeScreen(
         }
 
         Spacer(Modifier.height(16.dp))
-        GlassButton(text = "Save & Continue", onClick = onSaveAndContinue)
+        // A blank wake word would leave the assistant with nothing to listen for
+        GlassButton(
+            text = "Save & Continue",
+            onClick = onSaveAndContinue,
+            enabled = wakeWord.isNotBlank(),
+        )
         Spacer(Modifier.height(24.dp))
     }
 
