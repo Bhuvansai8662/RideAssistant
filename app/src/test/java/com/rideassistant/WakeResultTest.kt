@@ -127,6 +127,14 @@ class WakeResultTest {
     }
 
     @Test
+    fun partialTextWithThePhraseIsNoticed() {
+        assertTrue(WakeResult.partialHas("""{"partial":"hey ride"}""", listOf("hey ride")))
+        assertTrue(WakeResult.partialHas("""{"partial":"unk hey ride"}""", listOf("Hey Ride")))
+        assertFalse(WakeResult.partialHas("""{"partial":"hey"}""", listOf("hey ride")))
+        assertFalse(WakeResult.partialHas("""{"partial":""}""", listOf("hey ride")))
+    }
+
+    @Test
     fun grammarContainsOnlyThePhraseAndUnknown() {
         assertEquals("""["hey ride", "[unk]"]""", WakeResult.grammarFor("  Hey, Ride! "))
     }

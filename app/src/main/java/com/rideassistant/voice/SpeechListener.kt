@@ -47,11 +47,13 @@ class SpeechListener(
     fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(context)
 
     fun start() {
-        val active = recognizer ?: SpeechRecognizer.createSpeechRecognizer(context).also {
-            it.setRecognitionListener(callbacks)
-            recognizer = it
-        }
-        active.startListening(request)
+        // A brand-new recogniser every time: reusing one for many rounds makes Google's
+        // recogniser go quiet (no result, no error) after a few uses.
+        recognizer?.destroy()
+        val fresh = SpeechRecognizer.createSpeechRecognizer(context)
+        fresh.setRecognitionListener(callbacks)
+        recognizer = fresh
+        fresh.startListening(request)
     }
 
     /** Stop listening right now without reporting a result. */

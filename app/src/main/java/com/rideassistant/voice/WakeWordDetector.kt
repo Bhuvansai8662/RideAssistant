@@ -28,10 +28,14 @@ class WakeWordDetector(
     @Volatile private var stopRequested = false
     private var thread: Thread? = null
 
+    @Volatile private var running: Thread? = null // the thread that really holds the microphone
+
     fun start() {
         if (thread?.isAlive == true) return
+        // An earlier thread that was slow to stop must let go of the microphone first.
+        running?.let { if (it.isAlive && it !== Thread.currentThread()) it.join(2_000) }
         stopRequested = false
-        thread = Thread(::listenLoop, "wake-word").also { it.start() }
+        thread = Thread(::listenLoop, "wake-word").also { running = it; it.start() }
     }
 
     /** Stops listening and gives the microphone back. */
@@ -39,8 +43,9 @@ class WakeWordDetector(
         stopRequested = true
         val worker = thread
         thread = null
-        // The loop checks the flag every tenth of a second; wait briefly for the mic to be released.
-        if (worker != null && worker !== Thread.currentThread()) worker.join(700)
+        // The loop checks the flag every tenth of a second; wait for the mic to be released,
+        // because the Google recogniser fails silently if the microphone is still taken.
+        if (worker != null && worker !== Thread.currentThread()) worker.join(2_000)
     }
 
     @SuppressLint("MissingPermission") // RideService checks the microphone permission before it starts
@@ -70,6 +75,7 @@ class WakeWordDetector(
         val recognizer = Recognizer(model, SAMPLE_RATE.toFloat(), WakeResult.grammarFor(phrases, decoys))
         recognizer.setWords(true) // we need the confidence of each word
         val chunk = ShortArray(SAMPLE_RATE / 10) // one tenth of a second
+        var lastFinished = System.currentTimeMillis()
 
         try {
             record.startRecording()
@@ -82,8 +88,23 @@ class WakeWordDetector(
                 if (read == 0) continue
 
                 // true means "you stopped talking, here is the finished sentence"
-                if (recognizer.acceptWaveForm(chunk, read)) {
-                    val heard = WakeResult.heardPhrase(recognizer.result, phrases)
+                val finished = recognizer.acceptWaveForm(chunk, read)
+                var json: String? = null
+                if (finished) {
+                    json = recognizer.result
+                } else if (WakeResult.partialHas(recognizer.partialResult, phrases) ||
+                    System.currentTimeMillis() - lastFinished > MAX_WITHOUT_PAUSE_MS
+                ) {
+                    // With music or road noise there may never be a pause, so the sentence would
+                    // never be finished. The phrase is already in the half-finished text (or too
+                    // long has passed): force the final answer, which also starts fresh.
+                    json = recognizer.finalResult
+                    lastFinished = System.currentTimeMillis()
+                }
+                if (finished) lastFinished = System.currentTimeMillis()
+
+                if (json != null) {
+                    val heard = WakeResult.heardPhrase(json, phrases)
                     if (heard != null) {
                         stopRequested = true
                         onHeard(heard)
@@ -106,5 +127,6 @@ class WakeWordDetector(
 
     private companion object {
         const val SAMPLE_RATE = 16_000 // what the voice model expects
+        const val MAX_WITHOUT_PAUSE_MS = 6_000L
     }
 }

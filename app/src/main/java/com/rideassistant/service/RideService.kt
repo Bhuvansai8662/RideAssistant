@@ -95,6 +95,15 @@ class RideService : Service() {
     }
     private val unknownCallerRunnable = Runnable { announceIncomingCall(null) }
 
+    // Google's recogniser sometimes goes silent: no result and no error. Without this timer the
+    // assistant would wait for it forever and nothing would listen any more.
+    private val listenWatchdog = Runnable {
+        if (running && RideState.phase == RidePhase.AwaitingCommand && isWaitingForAnswer()) {
+            listener?.destroy()
+            onListenError(SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+        }
+    }
+
     /** Gets told by Android when a call starts ringing, is answered, or ends. */
     private val phoneReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -271,6 +280,7 @@ class RideService : Service() {
     private fun beginWakeListening() {
         if (!running) return
         main.removeCallbacks(wakeRunnable)
+        main.removeCallbacks(listenWatchdog)
         listener?.cancel()
         micRouter?.release() // earbuds back to normal music mode
 
@@ -346,6 +356,8 @@ class RideService : Service() {
         RideState.phase = RidePhase.AwaitingCommand
         try {
             listener?.start()
+            main.removeCallbacks(listenWatchdog)
+            main.postDelayed(listenWatchdog, LISTEN_WATCHDOG_MS)
         } catch (e: Exception) {
             scheduleListen(1_500)
         }
@@ -354,6 +366,7 @@ class RideService : Service() {
     /** Called when speech recognition understood something. `texts` are its guesses, best first. */
     private fun onHeard(texts: List<String>) {
         if (!running) return
+        main.removeCallbacks(listenWatchdog)
         val best = texts.firstOrNull().orEmpty()
         RideState.heard = best
 
@@ -390,6 +403,7 @@ class RideService : Service() {
     /** Called when speech recognition failed or heard nothing. */
     private fun onListenError(code: Int) {
         if (!running) return
+        main.removeCallbacks(listenWatchdog)
         when (code) {
             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                 RideState.message = "Microphone permission is needed"
@@ -398,9 +412,10 @@ class RideService : Service() {
 
             SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> onNothingHeard()
 
-            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> {
+                // Usually the microphone was not free yet: try again with a fresh recogniser
                 listener?.destroy()
-                scheduleListen(1_000)
+                giveUpAfterTwoMisses("I didn't catch that.")
             }
 
             SpeechRecognizer.ERROR_NETWORK,
@@ -437,7 +452,7 @@ class RideService : Service() {
             resetConversation()
             say(message)
         } else {
-            scheduleListen(300)
+            scheduleListen(500)
         }
     }
 
@@ -623,6 +638,7 @@ class RideService : Service() {
         music?.pause()                        // music waits while we talk and listen
         detector?.stop()                      // the mic is only for listening to you...
         listener?.cancel()                    // ...not for hearing ourselves
+        main.removeCallbacks(listenWatchdog)
         main.removeCallbacks(listenRunnable)
         main.removeCallbacks(wakeRunnable)
         RideState.phase = RidePhase.Speaking
@@ -632,7 +648,8 @@ class RideService : Service() {
             if (!running) return@speak
             when {
                 after != null -> after()
-                isWaitingForAnswer() -> scheduleListen(150)
+                // a moment for the music to really stop before the microphone opens
+                isWaitingForAnswer() -> scheduleListen(350)
                 else -> beginWakeListening()
             }
         }
@@ -677,6 +694,7 @@ class RideService : Service() {
         private const val ACTION_TALK = "com.rideassistant.action.TALK"
         private const val CHANNEL_ID = "ride_mode"
         private const val NOTIFICATION_ID = 1
+        private const val LISTEN_WATCHDOG_MS = 12_000L // longer than Google's own listening time
         private const val WAKE_LOCK_MAX_MS = 10 * 60 * 60 * 1000L // 10 hours is longer than any ride
         private const val CALL_REPLY_WAIT_MS = 25_000L
 

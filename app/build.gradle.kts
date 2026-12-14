@@ -12,8 +12,8 @@ android {
         applicationId = "com.rideassistant"
         minSdk = 26          // Android 8.0 and newer
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "0.5.1"
 
         // Real phones only (64-bit and 32-bit ARM). Keeps the app smaller.
         ndk {

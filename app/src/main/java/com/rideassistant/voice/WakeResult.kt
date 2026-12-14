@@ -41,6 +41,20 @@ object WakeResult {
         return phrases.firstOrNull { phrase -> containsPhrase(heard, phraseFor(phrase), minConfidence) }
     }
 
+    private val partialText = Regex(""""partial"\s*:\s*"([^"]*)"""")
+
+    /**
+     * Does the half-finished text ("partial") already contain one of the phrases? Vosk only gives
+     * a finished sentence after a pause, and music or road noise can keep it from ever pausing.
+     * So we also peek at the partial text and, if the phrase is in it, ask for the final answer.
+     */
+    fun partialHas(json: String, phrases: List<String>): Boolean {
+        val text = partialText.find(json)?.groupValues?.get(1)?.trim().orEmpty()
+        if (text.isEmpty()) return false
+        val padded = " $text "
+        return phrases.any { " ${phraseFor(it)} " in padded }
+    }
+
     private fun containsPhrase(heard: List<Pair<String, Double>>, phrase: String, minConfidence: Double): Boolean {
         val target = phrase.split(' ').filter { it.isNotBlank() }
         if (target.isEmpty() || heard.size < target.size) return false
