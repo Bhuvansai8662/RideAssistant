@@ -96,6 +96,22 @@ class VoiceLogicTest {
         assertEquals(2, (result as Result.Ambiguous).options.size)
     }
 
+    @Test fun exactNameBeatsLongerNamesContainingIt() {
+        val book = listOf(
+            ContactEntry("Priyatham Mom", "+91 90000 00010"),
+            ContactEntry("Priyatham", "+91 90000 00011"),
+            ContactEntry("Priyatham Office", "+91 90000 00012"),
+        )
+        val m = ContactMatcher(emptyList(), book)
+        assertEquals("Priyatham", (m.find("priyatham") as Result.Found).contact.name)
+        assertEquals("Priyatham Mom", (m.find("priyatham mom") as Result.Found).contact.name)
+    }
+
+    @Test fun twoContactsWithTheIdenticalNameAreStillAmbiguous() {
+        val book = listOf(ContactEntry("Ravi", "+91 90000 00020"), ContactEntry("Ravi", "+91 90000 00021"))
+        assertTrue(ContactMatcher(emptyList(), book).find("ravi") is Result.Ambiguous)
+    }
+
     @Test fun unknownNameIsNotFound() {
         assertEquals(Result.NotFound, matcher.find("zebra"))
         assertEquals(Result.NotFound, matcher.find(""))

@@ -232,13 +232,18 @@ class RideService : Service() {
 
     // ---------------------------------------------------------------- contacts
 
+    private var quickList: List<QuickContact> = emptyList()
+    private var matcherLoaded = false
+
     private fun loadContacts(quick: List<QuickContact>) {
+        quickList = quick
         // Placeholder numbers from the sample design are never dialled; those people
         // are found in the phone book by name instead.
         val quickEntries = quick.map {
             ContactEntry(it.name, if (SampleData.isPlaceholder(it.number)) "" else it.number, important = true)
         }
-        contactMatcher = ContactMatcher(quickEntries, quickEntries)
+        // First run: quick contacts only until the phone book is read. A refresh keeps the old matcher meanwhile.
+        if (!matcherLoaded) contactMatcher = ContactMatcher(quickEntries, quickEntries)
 
         // Reading the phone book can take a moment, so do it away from the main thread.
         Thread {
@@ -254,6 +259,7 @@ class RideService : Service() {
             main.post {
                 if (running) {
                     contactMatcher = ContactMatcher(resolved, phoneBook + resolved.filter { it.number.isNotBlank() })
+                    matcherLoaded = true
                 }
             }
         }.start()
@@ -442,6 +448,8 @@ class RideService : Service() {
         missedAnswers = 0
         RideState.message = ""
         RideState.heard = ""
+        // Pick up contacts you added or changed since the ride started (runs in the background).
+        loadContacts(quickList)
         say("Yes?")
     }
 
@@ -536,18 +544,29 @@ class RideService : Service() {
         resetConversation()
 
         // Looking the name up reads the contacts, so do it away from the main thread.
+        lastNumber = number.orEmpty()
         Thread {
             val name = number?.let { CallerLookup.nameFor(this, it) }
             main.post { speakIncomingCall(name, hasNumber = number != null) }
         }.start()
     }
 
+    private var lastNumber = ""
+
+    /** "+91 98765 43210" -> "9 8 7 6 5 4 3 2 1 0" (country code left out) so it is read clearly. */
+    private fun spokenDigits(number: String): String {
+        val digits = number.filter { it.isDigit() }
+        val local = if (digits.length > 10) digits.takeLast(10) else digits
+        return local.toList().joinToString(" ")
+    }
+
     private fun speakIncomingCall(name: String?, hasNumber: Boolean) {
         if (!running || !announcedThisRing) return // the caller already gave up
         val who = when {
             name != null -> "Incoming call from $name."
-            hasNumber -> "Incoming call from a number that is not in your contacts."
-            else -> "Incoming call."
+            // Not saved: read the number out digit by digit.
+            hasNumber -> "Incoming call from ${spokenDigits(lastNumber)}."
+            else -> "Incoming call from an unknown number."
         }
         say("$who Say answer or reject.") { startCallListening() }
     }

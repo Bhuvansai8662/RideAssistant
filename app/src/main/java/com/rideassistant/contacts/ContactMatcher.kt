@@ -24,12 +24,22 @@ class ContactMatcher(
         val cleaned = Fuzzy.clean(spoken)
         if (cleaned.isEmpty()) return Result.NotFound
         val wanted = withFamilyWords(cleaned)
-        return search(important, wanted) ?: search(all, wanted) ?: Result.NotFound
+        // A contact saved with exactly the name you said always wins, even if other
+        // contacts contain that word ("Priyatham" beats "Priyatham Mom").
+        return search(important, wanted, exactOnly = true)
+            ?: search(all, wanted, exactOnly = true)
+            ?: search(important, wanted)
+            ?: search(all, wanted)
+            ?: Result.NotFound
     }
 
-    private fun search(pool: List<ContactEntry>, wanted: List<String>): Result? {
+    private fun search(pool: List<ContactEntry>, wanted: List<String>, exactOnly: Boolean = false): Result? {
         val scored = pool.mapNotNull { contact ->
-            score(contact, wanted)?.let { contact to it }
+            if (exactOnly) {
+                if (Fuzzy.clean(contact.name) in wanted) contact to 0 else null
+            } else {
+                score(contact, wanted)?.let { contact to it }
+            }
         }
         if (scored.isEmpty()) return null
 

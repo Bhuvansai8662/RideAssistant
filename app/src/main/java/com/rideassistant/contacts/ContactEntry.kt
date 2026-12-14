@@ -8,3 +8,6 @@ data class ContactEntry(
     /** True for Quick Contacts (Amma, Dad...). They are checked before everyone else. */
     val important: Boolean = false,
 )
+
+// Note: the phone book loader keeps ONE entry per person (their best number),
+// so a person with two numbers is never confused with two different people.
