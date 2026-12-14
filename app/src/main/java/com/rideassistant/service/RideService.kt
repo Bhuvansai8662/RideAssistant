@@ -412,7 +412,7 @@ class RideService : Service() {
 
             SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> onNothingHeard()
 
-            SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> {
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT, 10, 11 -> {
                 // Usually the microphone was not free yet: try again with a fresh recogniser
                 listener?.destroy()
                 giveUpAfterTwoMisses("I didn't catch that.")

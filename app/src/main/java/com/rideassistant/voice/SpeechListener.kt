@@ -27,13 +27,27 @@ class SpeechListener(
         putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 800L)
     }
 
-    private val callbacks = object : RecognitionListener {
+    private var uses = 0
+
+    // Each recogniser gets its own listener, so a late message from an old, destroyed
+    // recogniser can never be mistaken for the answer to the current question.
+    private fun callbacksFor(owner: Array<SpeechRecognizer?>) = object : RecognitionListener {
         override fun onResults(results: Bundle?) {
+            if (owner[0] !== recognizer) return
             val guesses = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
             onResults(guesses)
         }
 
-        override fun onError(error: Int) = onFailure(error)
+        override fun onError(error: Int) {
+            if (owner[0] !== recognizer) return
+            // Code 11 / 10 mean the Google service dropped us: next time start with a fresh one.
+            if (error == ERROR_SERVER_DISCONNECTED || error == ERROR_TOO_MANY_REQUESTS ||
+                error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+            ) {
+                destroy()
+            }
+            onFailure(error)
+        }
         override fun onReadyForSpeech(params: Bundle?) {}
         override fun onBeginningOfSpeech() {}
         override fun onRmsChanged(rmsdB: Float) {}
@@ -47,13 +61,20 @@ class SpeechListener(
     fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(context)
 
     fun start() {
-        // A brand-new recogniser every time: reusing one for many rounds makes Google's
-        // recogniser go quiet (no result, no error) after a few uses.
-        recognizer?.destroy()
-        val fresh = SpeechRecognizer.createSpeechRecognizer(context)
-        fresh.setRecognitionListener(callbacks)
-        recognizer = fresh
-        fresh.startListening(request)
+        // Reuse the recogniser (quick and stable), but replace it after a few rounds or after
+        // any error, because an old one can go quiet.
+        if (uses >= MAX_USES) destroy()
+        val active = recognizer ?: run {
+            val owner = arrayOfNulls<SpeechRecognizer>(1)
+            val fresh = SpeechRecognizer.createSpeechRecognizer(context)
+            owner[0] = fresh
+            fresh.setRecognitionListener(callbacksFor(owner))
+            recognizer = fresh
+            uses = 0
+            fresh
+        }
+        uses++
+        active.startListening(request)
     }
 
     /** Stop listening right now without reporting a result. */
@@ -62,7 +83,18 @@ class SpeechListener(
     }
 
     fun destroy() {
-        recognizer?.destroy()
-        recognizer = null
+        val old = recognizer
+        recognizer = null // first, so anything the old one still says is ignored
+        try {
+            old?.destroy()
+        } catch (e: Exception) {
+            // Already gone
+        }
+    }
+
+    private companion object {
+        const val MAX_USES = 4
+        const val ERROR_TOO_MANY_REQUESTS = 10   // SpeechRecognizer constants from Android 12
+        const val ERROR_SERVER_DISCONNECTED = 11
     }
 }
