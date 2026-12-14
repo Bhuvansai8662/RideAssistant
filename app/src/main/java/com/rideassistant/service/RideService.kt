@@ -17,8 +17,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioManager
@@ -28,6 +30,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.speech.SpeechRecognizer
+import android.telephony.TelephonyManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -36,6 +39,8 @@ import com.rideassistant.R
 import com.rideassistant.commands.Command
 import com.rideassistant.commands.CommandParser
 import com.rideassistant.commands.actions.CallAction
+import com.rideassistant.commands.actions.IncomingCallAction
+import com.rideassistant.contacts.CallerLookup
 import com.rideassistant.contacts.ContactEntry
 import com.rideassistant.contacts.ContactLoader
 import com.rideassistant.contacts.ContactMatcher
@@ -43,11 +48,13 @@ import com.rideassistant.data.QuickContact
 import com.rideassistant.data.SampleData
 import com.rideassistant.data.SettingsStore
 import com.rideassistant.voice.BluetoothMicRouter
+import com.rideassistant.voice.MusicPauser
 import com.rideassistant.voice.Speaker
 import com.rideassistant.voice.SpeechListener
 import com.rideassistant.voice.VoskModelStore
 import com.rideassistant.voice.WakeWordDetector
 import com.rideassistant.voice.WakeWordMatcher
+import org.vosk.Model
 
 class RideService : Service() {
 
@@ -59,6 +66,12 @@ class RideService : Service() {
     private var detector: WakeWordDetector? = null   // offline wake word
     private var micRouter: BluetoothMicRouter? = null
     private var calls: CallAction? = null
+    private var incomingCalls: IncomingCallAction? = null
+    private var music: MusicPauser? = null
+    private var voskModel: Model? = null
+    private var callDetector: WakeWordDetector? = null  // listens for "answer" / "reject" while ringing
+    private var phoneReceiverRegistered = false
+    private var announcedThisRing = false
     private var wakeLock: PowerManager.WakeLock? = null
 
     private var wakeWord = SampleData.WAKE_WORD
@@ -71,10 +84,26 @@ class RideService : Service() {
     private var awaitingCommand = false     // after "Yes?": waiting for "call amma"
     private var awaitingName = false        // after "Who should I call?": waiting for a name
     private var pendingChoice: List<ContactEntry>? = null // after "Which one?": waiting for the pick
+    private var awaitingCallReply = false   // phone is ringing: waiting for "answer" or "reject"
     private var missedAnswers = 0
 
     private val listenRunnable = Runnable { listenNow() }
     private val wakeRunnable = Runnable { beginWakeListening() }
+    private val callReplyTimeout = Runnable {
+        stopCallListening()
+        beginWakeListening() // waits quietly until the ringing stops, then the music resumes
+    }
+    private val unknownCallerRunnable = Runnable { announceIncomingCall(null) }
+
+    /** Gets told by Android when a call starts ringing, is answered, or ends. */
+    private val phoneReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val state = intent.getStringExtra(TelephonyManager.EXTRA_STATE) ?: return
+            @Suppress("DEPRECATION")
+            val number = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
+            main.post { onPhoneState(state, number) }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -111,11 +140,14 @@ class RideService : Service() {
         wakeWord = store.wakeWord
         wakeMatcher = WakeWordMatcher(wakeWord)
         calls = CallAction(this)
+        incomingCalls = IncomingCallAction(this)
         speaker = Speaker(this)
+        music = MusicPauser(this)
         micRouter = BluetoothMicRouter(this)
         listener = SpeechListener(this, ::onHeard, ::onListenError)
         running = true
         keepCpuAwake()
+        watchIncomingCalls()
 
         if (listener?.isAvailable() != true) {
             RideState.message = "Speech recognition is not available. Install or enable the Google app."
@@ -139,7 +171,8 @@ class RideService : Service() {
                 val model = VoskModelStore.load(this)
                 main.post {
                     if (!running) return@post
-                    detector = WakeWordDetector(model, wakeWord, ::onWakeFromDetector, ::onDetectorProblem)
+                    voskModel = model
+                    detector = WakeWordDetector(model, listOf(wakeWord), { onWakeFromDetector() }, ::onDetectorProblem)
                     RideState.message = ""
                     say("Ride mode is on. Say $wakeWord.")
                 }
@@ -163,10 +196,20 @@ class RideService : Service() {
         awaitingCommand = false
         awaitingName = false
         pendingChoice = null
+        awaitingCallReply = false
         main.removeCallbacksAndMessages(null)
+        if (phoneReceiverRegistered) {
+            unregisterReceiver(phoneReceiver)
+            phoneReceiverRegistered = false
+        }
         detector?.stop()
         detector = null
+        callDetector?.stop()
+        callDetector = null
+        voskModel = null
         VoskModelStore.release()
+        music?.resume()
+        music = null
         listener?.destroy()
         listener = null
         speaker?.shutdown()
@@ -233,6 +276,8 @@ class RideService : Service() {
             return
         }
 
+        // Nothing is happening any more: let the music carry on by itself.
+        music?.resume()
         if (RideState.message.startsWith("On a call")) RideState.message = ""
         RideState.phase = RidePhase.Listening
         detector?.start()
@@ -444,11 +489,119 @@ class RideService : Service() {
         }
     }
 
+    // ---------------------------------------------------------------- incoming calls
+
+    /** Starts listening to the phone's ringing / answered / hung-up announcements. */
+    private fun watchIncomingCalls() {
+        val allowed = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!allowed) return
+        ContextCompat.registerReceiver(
+            this, phoneReceiver, IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED,
+        )
+        phoneReceiverRegistered = true
+    }
+
+    private fun onPhoneState(state: String, number: String?) {
+        if (!running) return
+        if (state == TelephonyManager.EXTRA_STATE_RINGING) {
+            if (announcedThisRing) return
+            if (!number.isNullOrBlank()) {
+                announceIncomingCall(number)
+            } else {
+                // Android sends the ringing news twice: first without the number, then with it.
+                // If the number never comes (hidden caller), announce without a name.
+                main.removeCallbacks(unknownCallerRunnable)
+                main.postDelayed(unknownCallerRunnable, 1_000)
+            }
+        } else {
+            // The call was answered (by hand or by voice) or ended
+            announcedThisRing = false
+            main.removeCallbacks(unknownCallerRunnable)
+            if (awaitingCallReply) {
+                stopCallListening()
+                main.removeCallbacks(wakeRunnable)
+                main.postDelayed(wakeRunnable, 800)
+            }
+        }
+    }
+
+    private fun announceIncomingCall(number: String?) {
+        if (!running || announcedThisRing) return
+        announcedThisRing = true
+        main.removeCallbacks(unknownCallerRunnable)
+        main.removeCallbacks(listenRunnable)
+        main.removeCallbacks(wakeRunnable)
+        stopCallListening()
+        resetConversation()
+
+        // Looking the name up reads the contacts, so do it away from the main thread.
+        Thread {
+            val name = number?.let { CallerLookup.nameFor(this, it) }
+            main.post { speakIncomingCall(name, hasNumber = number != null) }
+        }.start()
+    }
+
+    private fun speakIncomingCall(name: String?, hasNumber: Boolean) {
+        if (!running || !announcedThisRing) return // the caller already gave up
+        val who = when {
+            name != null -> "Incoming call from $name."
+            hasNumber -> "Incoming call from a number that is not in your contacts."
+            else -> "Incoming call."
+        }
+        say("$who Say answer or reject.") { startCallListening() }
+    }
+
+    /** After the announcement: wait (offline) for "answer" or "reject". */
+    private fun startCallListening() {
+        val model = voskModel
+        if (model == null || !announcedThisRing) {
+            beginWakeListening()
+            return
+        }
+        awaitingCallReply = true
+        RideState.phase = RidePhase.AwaitingCommand
+        RideState.message = "Say answer or reject"
+        callDetector = WakeWordDetector(
+            model = model,
+            phrases = CALL_WORDS,
+            onHeard = { word -> main.post { onCallWord(word) } },
+            onProblem = { main.post { stopCallListening(); beginWakeListening() } },
+            decoys = CALL_DECOYS,
+        ).also { it.start() }
+        main.removeCallbacks(callReplyTimeout)
+        main.postDelayed(callReplyTimeout, CALL_REPLY_WAIT_MS)
+    }
+
+    private fun stopCallListening() {
+        awaitingCallReply = false
+        main.removeCallbacks(callReplyTimeout)
+        callDetector?.stop()
+        callDetector = null
+    }
+
+    private fun onCallWord(word: String) {
+        if (!running || !awaitingCallReply) return
+        stopCallListening()
+        if (word == "answer" || word == "accept") {
+            if (incomingCalls?.answer() == true) {
+                RideState.message = "Call answered"
+                main.removeCallbacks(wakeRunnable)
+                main.postDelayed(wakeRunnable, 1_500) // then it waits quietly until the call is over
+            } else {
+                say("I couldn't answer. Please allow answering calls for Ride Assistant.")
+            }
+        } else {
+            if (incomingCalls?.reject() == true) say("Call rejected.") else say("I couldn't reject the call.")
+        }
+    }
+
     // ---------------------------------------------------------------- speaking
 
     /** Say something, then run `after` (or simply carry on: listen for the answer, or wait for the wake word). */
     private fun say(text: String, after: (() -> Unit)? = null) {
         if (!running) return
+        music?.pause()                        // music waits while we talk and listen
         detector?.stop()                      // the mic is only for listening to you...
         listener?.cancel()                    // ...not for hearing ourselves
         main.removeCallbacks(listenRunnable)
@@ -506,12 +659,25 @@ class RideService : Service() {
         private const val CHANNEL_ID = "ride_mode"
         private const val NOTIFICATION_ID = 1
         private const val WAKE_LOCK_MAX_MS = 10 * 60 * 60 * 1000L // 10 hours is longer than any ride
+        private const val CALL_REPLY_WAIT_MS = 25_000L
+
+        // Words that answer or reject a ringing call
+        private val CALL_WORDS = listOf("answer", "accept", "reject", "decline")
+
+        // Ordinary words the engine may pick instead (tested: without these, "ride" was heard as "reject")
+        private val CALL_DECOYS = listOf(
+            "ride", "right", "bike", "rid", "red", "my", "i", "like", "to", "hello",
+            "call", "what", "is", "the", "how", "are", "you",
+        )
 
         /** Everything Ride Mode needs the user to allow. */
         fun requiredPermissions(): Array<String> = buildList {
             add(Manifest.permission.RECORD_AUDIO)     // hear you
             add(Manifest.permission.CALL_PHONE)       // place the call
             add(Manifest.permission.READ_CONTACTS)    // find "Amma" in your phone book
+            add(Manifest.permission.READ_PHONE_STATE) // know the phone is ringing
+            add(Manifest.permission.READ_CALL_LOG)    // know who is calling
+            add(Manifest.permission.ANSWER_PHONE_CALLS) // answer / reject by voice
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(Manifest.permission.BLUETOOTH_CONNECT)
         }.toTypedArray()

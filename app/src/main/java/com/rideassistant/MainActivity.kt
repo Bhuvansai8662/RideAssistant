@@ -43,6 +43,10 @@ class MainActivity : ComponentActivity() {
                 launchRide()
                 if (results[Manifest.permission.CALL_PHONE] == false) {
                     toast("Without phone permission I can listen, but I can't place calls.")
+                } else if (results[Manifest.permission.READ_PHONE_STATE] == false ||
+                    results[Manifest.permission.READ_CALL_LOG] == false
+                ) {
+                    toast("Without phone and call log permission I can't announce who is calling.")
                 }
             }
             micBlockedForever(results) -> openAppSettings()

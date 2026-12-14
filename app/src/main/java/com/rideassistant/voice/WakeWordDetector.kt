@@ -1,13 +1,14 @@
-// Waits for the wake word ("Hey Ride") using the offline speech engine.
+// Waits for chosen words using the offline speech engine: the wake word ("Hey Ride"), or
+// "answer" / "reject" while the phone is ringing.
 //
 // Why this exists: the Google speech recogniser was being restarted over and over to "wait" for
 // the wake word. Every restart grabbed the audio, which made Spotify and other music stutter and
 // stop. This detector just records quietly from the microphone and checks the sound on the
 // phone itself. It does not use the internet and never takes over the music.
 //
-// start() begins listening on its own thread. When the wake word is heard it calls onWake() once
-// and stops by itself. Call start() again to listen again. stop() frees the microphone, which the
-// Google recogniser needs when it listens for the actual command.
+// start() begins listening on its own thread. When one of the phrases is heard it calls onHeard()
+// once and stops by itself. Call start() again to listen again. stop() frees the microphone, which
+// the Google recogniser needs when it listens for the actual command.
 package com.rideassistant.voice
 
 import android.annotation.SuppressLint
@@ -19,9 +20,10 @@ import org.vosk.Recognizer
 
 class WakeWordDetector(
     private val model: Model,
-    private val wakeWord: String,
-    private val onWake: () -> Unit,
+    private val phrases: List<String>,
+    private val onHeard: (phrase: String) -> Unit,
     private val onProblem: (String) -> Unit,
+    private val decoys: List<String> = emptyList(),
 ) {
     @Volatile private var stopRequested = false
     private var thread: Thread? = null
@@ -65,7 +67,7 @@ class WakeWordDetector(
             return
         }
 
-        val recognizer = Recognizer(model, SAMPLE_RATE.toFloat(), WakeResult.grammarFor(wakeWord))
+        val recognizer = Recognizer(model, SAMPLE_RATE.toFloat(), WakeResult.grammarFor(phrases, decoys))
         recognizer.setWords(true) // we need the confidence of each word
         val chunk = ShortArray(SAMPLE_RATE / 10) // one tenth of a second
 
@@ -80,10 +82,13 @@ class WakeWordDetector(
                 if (read == 0) continue
 
                 // true means "you stopped talking, here is the finished sentence"
-                if (recognizer.acceptWaveForm(chunk, read) && WakeResult.heardWake(recognizer.result, wakeWord)) {
-                    stopRequested = true
-                    onWake()
-                    return
+                if (recognizer.acceptWaveForm(chunk, read)) {
+                    val heard = WakeResult.heardPhrase(recognizer.result, phrases)
+                    if (heard != null) {
+                        stopRequested = true
+                        onHeard(heard)
+                        return
+                    }
                 }
             }
         } catch (e: Exception) {

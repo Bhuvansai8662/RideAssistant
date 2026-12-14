@@ -99,6 +99,34 @@ class WakeResultTest {
     }
 
     @Test
+    fun callWordsAreRecognisedAndReported() {
+        val calls = listOf("answer", "accept", "reject", "decline")
+        assertEquals("answer", WakeResult.heardPhrase(answer("answer" to 1.0), calls))
+        assertEquals("reject", WakeResult.heardPhrase(answer("[unk]" to 1.0, "reject" to 0.9, "call" to 1.0), calls))
+        assertEquals("decline", WakeResult.heardPhrase(answer("decline" to 0.7), calls))
+    }
+
+    @Test
+    fun decoyWordsNeverTriggerACallAction() {
+        // "I like to ride my bike" with decoys in the grammar: engine heard only decoys
+        val json = answer("like" to 1.0, "to" to 1.0, "ride" to 1.0, "my" to 1.0, "bike" to 1.0)
+        assertEquals(null, WakeResult.heardPhrase(json, listOf("answer", "accept", "reject", "decline")))
+    }
+
+    @Test
+    fun uncertainCallWordIsIgnored() {
+        assertEquals(null, WakeResult.heardPhrase(answer("reject" to 0.4), listOf("reject")))
+    }
+
+    @Test
+    fun grammarCanIncludeDecoys() {
+        assertEquals(
+            """["answer", "reject", "ride", "[unk]"]""",
+            WakeResult.grammarFor(listOf("answer", "reject"), decoys = listOf("ride")),
+        )
+    }
+
+    @Test
     fun grammarContainsOnlyThePhraseAndUnknown() {
         assertEquals("""["hey ride", "[unk]"]""", WakeResult.grammarFor("  Hey, Ride! "))
     }

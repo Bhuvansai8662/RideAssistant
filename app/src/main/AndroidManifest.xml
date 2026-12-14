@@ -7,6 +7,11 @@
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <!-- Find "Amma" and other people in the phone book -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Know when the phone is ringing, and who is calling (the number is only shared with apps that may read the call log) -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <!-- Answer or reject a call when you say "answer" or "reject" -->
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <!-- Keep listening in the background while you ride (shows a notification) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />

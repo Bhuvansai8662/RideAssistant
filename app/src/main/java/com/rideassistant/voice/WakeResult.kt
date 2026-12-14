@@ -1,8 +1,9 @@
-// Reads the answer the offline speech engine (Vosk) gives and decides: was the wake word said?
+// Reads the answer the offline speech engine (Vosk) gives and decides: was one of the words
+// we are waiting for (the wake word, or "answer"/"reject" for a call) really said?
 //
 // Vosk answers with text like:  {"result":[{"conf":1.0,"word":"hey"},{"conf":0.98,"word":"ride"}], "text":"hey ride"}
-// "conf" is how sure it is about each word (0 to 1). We only wake up when every word of the
-// wake phrase was heard, next to each other, with enough confidence. That avoids false alarms.
+// "conf" is how sure it is about each word (0 to 1). We only count a phrase when every word of it
+// was heard, next to each other, with enough confidence. That avoids false alarms.
 package com.rideassistant.voice
 
 import com.rideassistant.commands.Fuzzy
@@ -21,14 +22,28 @@ object WakeResult {
     fun phraseFor(wakeWord: String): String = Fuzzy.clean(wakeWord)
 
     /** Tells Vosk to listen for just the wake phrase; everything else is "[unk]" (unknown). */
-    fun grammarFor(wakeWord: String): String = """["${phraseFor(wakeWord)}", "[unk]"]"""
+    fun grammarFor(wakeWord: String): String = grammarFor(listOf(wakeWord))
 
-    fun heardWake(json: String, wakeWord: String, minConfidence: Double = MIN_CONFIDENCE): Boolean {
-        val target = phraseFor(wakeWord).split(' ').filter { it.isNotBlank() }
-        if (target.isEmpty()) return false
+    /**
+     * Tells Vosk which phrases to listen for. `decoys` are ordinary words that are not acted on;
+     * giving the engine alternatives stops it from mistaking them for a real phrase
+     * (for example "ride" sounding like "reject").
+     */
+    fun grammarFor(phrases: List<String>, decoys: List<String> = emptyList()): String =
+        (phrases.map(::phraseFor) + decoys.map(::phraseFor) + "[unk]").joinToString(", ", "[", "]") { "\"$it\"" }
 
+    fun heardWake(json: String, wakeWord: String, minConfidence: Double = MIN_CONFIDENCE): Boolean =
+        heardPhrase(json, listOf(wakeWord), minConfidence) != null
+
+    /** Which of the phrases (if any) was heard? Returns it as the caller wrote it. */
+    fun heardPhrase(json: String, phrases: List<String>, minConfidence: Double = MIN_CONFIDENCE): String? {
         val heard = wordEntry.findAll(json).map { it.groupValues[2] to (it.groupValues[1].toDoubleOrNull() ?: 0.0) }.toList()
-        if (heard.size < target.size) return false
+        return phrases.firstOrNull { phrase -> containsPhrase(heard, phraseFor(phrase), minConfidence) }
+    }
+
+    private fun containsPhrase(heard: List<Pair<String, Double>>, phrase: String, minConfidence: Double): Boolean {
+        val target = phrase.split(' ').filter { it.isNotBlank() }
+        if (target.isEmpty() || heard.size < target.size) return false
 
         // Look for the target words one after another anywhere in what was heard
         for (start in 0..heard.size - target.size) {
