@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.rideassistant.data.QuickContact
+import com.rideassistant.data.SampleData
 import com.rideassistant.ui.components.GlassButton
 import com.rideassistant.ui.components.GlassCard
 import com.rideassistant.ui.components.GlassIconCircle
@@ -246,7 +247,9 @@ private fun ContactRow(contact: QuickContact, onRemove: () -> Unit) {
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(contact.name, style = RideText.Body)
-            Text(contact.number, style = RideText.Caption)
+            // The sample numbers are only for show: those people are found in the phone book by name.
+            val numberText = if (SampleData.isPlaceholder(contact.number)) "Uses the number in your phone contacts" else contact.number
+            Text(numberText, style = RideText.Caption)
         }
         Icon(
             imageVector = Icons.Rounded.DeleteOutline,

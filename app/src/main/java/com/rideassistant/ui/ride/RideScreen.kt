@@ -1,9 +1,11 @@
 // Screen 3: "Ride Mode".
 // Glowing voice orb in the middle, and six quick-action tiles underneath.
-// For now the tiles do nothing; each one is connected to its command later (see commands/actions).
+// The status text shows what the background service is really doing (see service/RideState).
+// Tap the orb to switch Ride Mode off and on.
 package com.rideassistant.ui.ride
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,15 +34,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.rideassistant.service.RidePhase
 import com.rideassistant.ui.components.GlassCard
 import com.rideassistant.ui.components.GlassIconCircle
 import com.rideassistant.ui.components.VoiceOrb
+import com.rideassistant.ui.theme.GlowBlue
+import com.rideassistant.ui.theme.GlowViolet
 import com.rideassistant.ui.theme.RideText
 import com.rideassistant.ui.theme.SuccessGreen
 import com.rideassistant.ui.theme.TextPrimary
+import com.rideassistant.ui.theme.TextSecondary
 
 /** One quick-action tile: an icon and a label. */
 private data class QuickAction(val icon: ImageVector, val label: String)
@@ -58,6 +65,10 @@ private val quickActions = listOf(
 @Composable
 fun RideScreen(
     wakeWord: String,
+    phase: RidePhase,
+    message: String,
+    heard: String,
+    onToggleRide: () -> Unit,
     onOpenMenu: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onQuickAction: (String) -> Unit = {},
@@ -70,7 +81,7 @@ fun RideScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(12.dp))
-        TopBar(onOpenMenu = onOpenMenu, onOpenSettings = onOpenSettings)
+        TopBar(phase = phase, onOpenMenu = onOpenMenu, onOpenSettings = onOpenSettings)
 
         // The orb and greeting take all the free space and stay centered in it
         Column(
@@ -78,11 +89,29 @@ fun RideScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            VoiceOrb(diameter = 230.dp, listening = true)
+            VoiceOrb(
+                modifier = Modifier.clip(CircleShape).clickable(onClick = onToggleRide),
+                diameter = 230.dp,
+                listening = phase == RidePhase.Listening || phase == RidePhase.AwaitingCommand,
+            )
             Spacer(Modifier.height(18.dp))
             Text(wakeWord, style = RideText.Display, textAlign = TextAlign.Center)
             Spacer(Modifier.height(4.dp))
-            Text("How can I help you?", style = RideText.Caption, textAlign = TextAlign.Center)
+            Text(
+                text = subtitleFor(phase, message),
+                style = RideText.Caption,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+            if (heard.isNotBlank() && phase != RidePhase.Stopped) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "You said: \"$heard\"",
+                    style = RideText.Caption.copy(color = TextSecondary.copy(alpha = 0.7f)),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+            }
         }
 
         QuickActionGrid(onQuickAction = onQuickAction)
@@ -90,9 +119,25 @@ fun RideScreen(
     }
 }
 
-/** Top row: menu button, "Ride Mode / Listening" in the middle, settings button. */
+/** The line under the wake word: the assistant's latest message, or a helpful default. */
+private fun subtitleFor(phase: RidePhase, message: String): String = when {
+    phase == RidePhase.Stopped -> message.ifBlank { "Tap the orb to start" }
+    message.isNotBlank() -> message
+    else -> "How can I help you?"
+}
+
+private fun statusFor(phase: RidePhase): Pair<String, Color> = when (phase) {
+    RidePhase.Stopped -> "Not listening" to TextSecondary
+    RidePhase.Listening -> "Listening" to SuccessGreen
+    RidePhase.AwaitingCommand -> "Say your command" to GlowBlue
+    RidePhase.Speaking -> "Speaking" to GlowViolet
+}
+
+/** Top row: menu button, "Ride Mode / status" in the middle, settings button. */
 @Composable
-private fun TopBar(onOpenMenu: () -> Unit, onOpenSettings: () -> Unit) {
+private fun TopBar(phase: RidePhase, onOpenMenu: () -> Unit, onOpenSettings: () -> Unit) {
+    val (statusText, statusColor) = statusFor(phase)
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -108,10 +153,10 @@ private fun TopBar(onOpenMenu: () -> Unit, onOpenSettings: () -> Unit) {
                     modifier = Modifier
                         .size(8.dp)
                         .clip(CircleShape)
-                        .background(SuccessGreen),
+                        .background(statusColor),
                 )
                 Spacer(Modifier.width(6.dp))
-                Text("Listening", style = RideText.Caption)
+                Text(statusText, style = RideText.Caption)
             }
         }
         GlassIconCircle(Icons.Rounded.Settings, "Settings", onClick = onOpenSettings)

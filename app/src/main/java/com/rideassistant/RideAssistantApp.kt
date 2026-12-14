@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -15,7 +16,9 @@ import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.platform.LocalContext
 import com.rideassistant.bluetooth.EarbudsMonitor
 import com.rideassistant.data.QuickContact
-import com.rideassistant.data.SampleData
+import com.rideassistant.data.SettingsStore
+import com.rideassistant.service.RidePhase
+import com.rideassistant.service.RideState
 import com.rideassistant.ui.components.GradientBackground
 import com.rideassistant.ui.connect.ConnectScreen
 import com.rideassistant.ui.customize.CustomizeScreen
@@ -42,12 +45,17 @@ private val contactsSaver = listSaver<SnapshotStateList<QuickContact>, String>(
 fun RideAssistantApp(
     earbudsMonitor: EarbudsMonitor,
     onAllowPermissions: () -> Unit,
+    onStartRide: () -> Unit,
+    onStopRide: () -> Unit,
 ) {
     val context = LocalContext.current
+
+    // Wake word and contacts are saved on the phone, so they are still there next time.
+    val store = remember { SettingsStore(context) }
     var screen by rememberSaveable { mutableStateOf(Screen.Connect) }
-    var wakeWord by rememberSaveable { mutableStateOf(SampleData.WAKE_WORD) }
+    var wakeWord by rememberSaveable { mutableStateOf(store.wakeWord) }
     val contacts = rememberSaveable(saver = contactsSaver) {
-        mutableStateListOf<QuickContact>().apply { addAll(SampleData.quickContacts) }
+        mutableStateListOf<QuickContact>().apply { addAll(store.quickContacts) }
     }
 
     RideAssistantTheme {
@@ -55,7 +63,10 @@ fun RideAssistantApp(
             // Phone's Back button goes one screen back instead of closing the app
             BackHandler(enabled = screen != Screen.Connect) {
                 screen = when (screen) {
-                    Screen.Ride -> Screen.Customize
+                    Screen.Ride -> {
+                        onStopRide()
+                        Screen.Customize
+                    }
                     else -> Screen.Connect
                 }
             }
@@ -69,20 +80,44 @@ fun RideAssistantApp(
 
                 Screen.Customize -> CustomizeScreen(
                     wakeWord = wakeWord,
-                    onWakeWordChange = { wakeWord = it },
+                    onWakeWordChange = {
+                        wakeWord = it
+                        store.wakeWord = it
+                    },
                     contacts = contacts,
-                    onAddContact = { contacts.add(it) },
-                    onRemoveContact = { contacts.remove(it) },
+                    onAddContact = {
+                        contacts.add(it)
+                        store.quickContacts = contacts.toList()
+                    },
+                    onRemoveContact = {
+                        contacts.remove(it)
+                        store.quickContacts = contacts.toList()
+                    },
                     onBack = { screen = Screen.Connect },
-                    onSaveAndContinue = { screen = Screen.Ride },
+                    onSaveAndContinue = {
+                        store.wakeWord = wakeWord
+                        store.quickContacts = contacts.toList()
+                        onStartRide()
+                        screen = Screen.Ride
+                    },
                 )
 
                 Screen.Ride -> RideScreen(
                     wakeWord = wakeWord,
+                    phase = RideState.phase,
+                    message = RideState.message,
+                    heard = RideState.heard,
+                    // Tap the glowing orb to switch Ride Mode off or on again
+                    onToggleRide = {
+                        if (RideState.phase == RidePhase.Stopped) onStartRide() else onStopRide()
+                    },
                     // The settings button reopens Customize, so the wake word can be changed any time
-                    onOpenSettings = { screen = Screen.Customize },
-                    // The tiles are connected to real actions in the next steps; say so instead of doing nothing
+                    onOpenSettings = {
+                        onStopRide()
+                        screen = Screen.Customize
+                    },
                     onOpenMenu = { notAvailableYet(context, "Menu") },
+                    // The other tiles get real actions in the next steps
                     onQuickAction = { notAvailableYet(context, it) },
                 )
             }

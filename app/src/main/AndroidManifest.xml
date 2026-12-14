@@ -3,13 +3,37 @@
 
     <!-- Hear the wake word and commands -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Place the call -->
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <!-- Find "Amma" and other people in the phone book -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Keep listening in the background while you ride (shows a notification) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Use the Bluetooth earbuds' microphone -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Read the name of connected Bluetooth earbuds (Android 12 and newer) -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- Older Android versions use this one for Bluetooth state -->
     <uses-permission
         android:name="android.permission.BLUETOOTH"
         android:maxSdkVersion="30" />
-    <!-- Contacts, calling and notifications permissions are added later, with their features. -->
+
+    <!-- The app still installs on devices without these (e.g. tablets), it just cannot use them -->
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+
+    <!-- Android 11+ hides other apps from us unless we say we need them:
+         the speech recogniser (Google app) and the text-to-speech voice. -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="true"
@@ -28,5 +52,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Ride Mode: keeps listening for the wake word in the background -->
+        <service
+            android:name=".service.RideService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
     </application>
 </manifest>

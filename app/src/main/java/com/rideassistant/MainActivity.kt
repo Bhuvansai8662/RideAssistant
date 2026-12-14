@@ -1,36 +1,52 @@
 // The first thing Android starts. It draws edge-to-edge, owns the earbuds monitor,
-// asks for permissions, and shows RideAssistantApp.
+// asks for permissions, starts/stops Ride Mode, and shows RideAssistantApp.
 package com.rideassistant
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import com.rideassistant.bluetooth.EarbudsMonitor
+import com.rideassistant.service.RideService
 
 class MainActivity : ComponentActivity() {
 
     private val earbudsMonitor by lazy { EarbudsMonitor(this) }
 
-    // Shows Android's "Allow ...?" pop-up. Called again with the answer.
+    // Pop-up for the first screen (microphone + Bluetooth name).
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { results ->
         earbudsMonitor.refresh()
+        if (micBlockedForever(results)) openAppSettings()
+    }
 
-        // If the user chose "Don't ask again", the pop-up can never show again,
-        // so send them to the app's settings page where they can allow it manually.
-        val micDenied = results[Manifest.permission.RECORD_AUDIO] == false
-        val blocked = !ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.RECORD_AUDIO)
-        if (micDenied && blocked) openAppSettings()
+    // Pop-up for Ride Mode (microphone, phone, contacts, notifications).
+    private val ridePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        earbudsMonitor.refresh()
+        when {
+            RideService.hasMicPermission(this) -> {
+                RideService.start(this)
+                if (results[Manifest.permission.CALL_PHONE] == false) {
+                    toast("Without phone permission I can listen, but I can't place calls.")
+                }
+            }
+            micBlockedForever(results) -> openAppSettings()
+            else -> toast("Ride Mode needs the microphone to hear you.")
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -44,6 +60,8 @@ class MainActivity : ComponentActivity() {
             RideAssistantApp(
                 earbudsMonitor = earbudsMonitor,
                 onAllowPermissions = { permissionLauncher.launch(EarbudsMonitor.requiredPermissions()) },
+                onStartRide = ::startRide,
+                onStopRide = { RideService.stop(this) },
             )
         }
     }
@@ -60,9 +78,30 @@ class MainActivity : ComponentActivity() {
         earbudsMonitor.stop()
     }
 
+    /** Starts Ride Mode, asking for any missing permissions first. */
+    private fun startRide() {
+        val missing = RideService.requiredPermissions().filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            RideService.start(this)
+        } else {
+            ridePermissionLauncher.launch(missing.toTypedArray())
+        }
+    }
+
+    /** True if the user said "Don't ask again" for the microphone, so only Settings can fix it. */
+    private fun micBlockedForever(results: Map<String, Boolean>): Boolean {
+        val micDenied = results[Manifest.permission.RECORD_AUDIO] == false
+        val cannotAskAgain = !ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.RECORD_AUDIO)
+        return micDenied && cannotAskAgain
+    }
+
     private fun openAppSettings() {
         startActivity(
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
         )
     }
+
+    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 }

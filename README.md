@@ -2,7 +2,7 @@
 
 A hands-free voice assistant for riders. Put your Bluetooth earbuds in, say your wake word ("Hey Ride"), and call, navigate or play music without touching your phone.
 
-> Status: the three screens (Check Earbuds, Customize, Ride Mode) are built with sample data. Voice features come next.
+> Status: the three screens work, earbuds are detected, and Ride Mode listens for the wake word and can call a contact by voice ("Hey Ride, call Amma"). Navigate, music and the other tiles come next.
 
 ## What it does
 - Checks that your earbuds or headphones are connected.
