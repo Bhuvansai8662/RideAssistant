@@ -117,8 +117,10 @@ class RideService : Service() {
 
         loadContacts(store.quickContacts)
 
+        // Clear anything left over from an earlier session
         RideState.phase = RidePhase.Listening
         RideState.heard = ""
+        RideState.message = ""
         say("Ride mode is on. Say $wakeWord.")
     }
 

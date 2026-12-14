@@ -4,6 +4,9 @@ package com.rideassistant
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -13,7 +16,11 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.rideassistant.bluetooth.EarbudsMonitor
 import com.rideassistant.data.QuickContact
 import com.rideassistant.data.SettingsStore
@@ -24,6 +31,8 @@ import com.rideassistant.ui.connect.ConnectScreen
 import com.rideassistant.ui.customize.CustomizeScreen
 import com.rideassistant.ui.ride.RideScreen
 import com.rideassistant.ui.theme.RideAssistantTheme
+import com.rideassistant.ui.theme.RideText
+import com.rideassistant.ui.theme.TextSecondary
 
 /** The three screens, in the order the user goes through them. */
 enum class Screen { Connect, Customize, Ride }
@@ -52,6 +61,9 @@ fun RideAssistantApp(
 
     // Wake word and contacts are saved on the phone, so they are still there next time.
     val store = remember { SettingsStore(context) }
+    val versionName = remember {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
+    }
     var screen by rememberSaveable { mutableStateOf(Screen.Connect) }
     var wakeWord by rememberSaveable { mutableStateOf(store.wakeWord) }
     val contacts = rememberSaveable(saver = contactsSaver) {
@@ -121,6 +133,16 @@ fun RideAssistantApp(
                     onQuickAction = { notAvailableYet(context, it) },
                 )
             }
+
+            // Tiny version label at the bottom, so it is always clear which build is installed
+            Text(
+                text = "v$versionName",
+                style = RideText.Caption.copy(fontSize = 10.sp, color = TextSecondary.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 4.dp),
+            )
         }
     }
 }
