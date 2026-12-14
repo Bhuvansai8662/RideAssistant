@@ -25,6 +25,7 @@ import com.rideassistant.bluetooth.EarbudsMonitor
 import com.rideassistant.data.QuickContact
 import com.rideassistant.data.SettingsStore
 import com.rideassistant.service.RidePhase
+import com.rideassistant.service.RideService
 import com.rideassistant.service.RideState
 import com.rideassistant.ui.components.GradientBackground
 import com.rideassistant.ui.connect.ConnectScreen
@@ -119,10 +120,12 @@ fun RideAssistantApp(
                     phase = RideState.phase,
                     message = RideState.message,
                     heard = RideState.heard,
-                    // Tap the glowing orb to switch Ride Mode off or on again
-                    onToggleRide = {
-                        if (RideState.phase == RidePhase.Stopped) onStartRide() else onStopRide()
+                    // Tap the orb (or "Hey Ride") to talk without saying the wake word.
+                    // If Ride Mode is off, a tap switches it on. Holding the orb switches it off.
+                    onTalk = {
+                        if (RideState.phase == RidePhase.Stopped) onStartRide() else RideService.talk(context)
                     },
+                    onStopRide = onStopRide,
                     // The settings button reopens Customize, so the wake word can be changed any time
                     onOpenSettings = {
                         onStopRide()

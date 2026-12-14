@@ -17,3 +17,6 @@
 *.keystore
 secrets.properties
 .env
+
+# Offline voice model (about 54 MB) - fetched by scripts/get-voice-model.ps1
+app/src/main/assets/vosk-model/

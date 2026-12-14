@@ -1,13 +1,14 @@
 // Ride Mode: the background service that keeps the assistant alive while you ride.
 //
 // What happens, step by step:
-//   1. Listen for the wake word ("Hey Ride").
-//   2. Say "Yes?" and listen for the command (or use the command if it came with the wake word).
-//   3. Work out what was asked ("call Amma"), find the person, say "Calling Amma", place the call.
+//   1. WAIT   - the offline detector listens for the wake word ("Hey Ride"). It does not use the
+//               internet and does not touch your music. (You can also tap the orb instead.)
+//   2. ASK    - the assistant says "Yes?" and Google speech recognition listens for the command.
+//   3. ACT    - work out what was asked ("call Amma"), find the person, say "Calling Amma", call.
 //   4. Go back to step 1.
 //
 // It runs as a "foreground service": Android shows a notification and lets it keep using the
-// microphone even when the screen is off.
+// microphone even when the app is minimised or the screen is off.
 package com.rideassistant.service
 
 import android.Manifest
@@ -25,6 +26,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.speech.SpeechRecognizer
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -43,6 +45,8 @@ import com.rideassistant.data.SettingsStore
 import com.rideassistant.voice.BluetoothMicRouter
 import com.rideassistant.voice.Speaker
 import com.rideassistant.voice.SpeechListener
+import com.rideassistant.voice.VoskModelStore
+import com.rideassistant.voice.WakeWordDetector
 import com.rideassistant.voice.WakeWordMatcher
 
 class RideService : Service() {
@@ -51,9 +55,11 @@ class RideService : Service() {
     private lateinit var audio: AudioManager
 
     private var speaker: Speaker? = null
-    private var listener: SpeechListener? = null
+    private var listener: SpeechListener? = null     // Google speech recognition, only for commands
+    private var detector: WakeWordDetector? = null   // offline wake word
     private var micRouter: BluetoothMicRouter? = null
     private var calls: CallAction? = null
+    private var wakeLock: PowerManager.WakeLock? = null
 
     private var wakeWord = SampleData.WAKE_WORD
     private var wakeMatcher = WakeWordMatcher(SampleData.WAKE_WORD)
@@ -62,20 +68,21 @@ class RideService : Service() {
     private var running = false
 
     // What the assistant is waiting for right now (only one of these is true at a time)
-    private var awaitingCommand = false     // after "Hey Ride": waiting for "call amma"
+    private var awaitingCommand = false     // after "Yes?": waiting for "call amma"
     private var awaitingName = false        // after "Who should I call?": waiting for a name
     private var pendingChoice: List<ContactEntry>? = null // after "Which one?": waiting for the pick
     private var missedAnswers = 0
 
     private val listenRunnable = Runnable { listenNow() }
+    private val wakeRunnable = Runnable { beginWakeListening() }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            shutDown()
-        } else {
-            startRide()
+        when (intent?.action) {
+            ACTION_STOP -> shutDown()
+            ACTION_TALK -> if (running) talkNow() else stopSelf()
+            else -> startRide()
         }
         return START_NOT_STICKY
     }
@@ -105,9 +112,10 @@ class RideService : Service() {
         wakeMatcher = WakeWordMatcher(wakeWord)
         calls = CallAction(this)
         speaker = Speaker(this)
-        micRouter = BluetoothMicRouter(this).also { it.route() }
+        micRouter = BluetoothMicRouter(this)
         listener = SpeechListener(this, ::onHeard, ::onListenError)
         running = true
+        keepCpuAwake()
 
         if (listener?.isAvailable() != true) {
             RideState.message = "Speech recognition is not available. Install or enable the Google app."
@@ -120,8 +128,28 @@ class RideService : Service() {
         // Clear anything left over from an earlier session
         RideState.phase = RidePhase.Listening
         RideState.heard = ""
-        RideState.message = ""
-        say("Ride mode is on. Say $wakeWord.")
+        RideState.message = "Getting ready..."
+        loadVoiceModel()
+    }
+
+    /** Opens the offline voice model on a background thread (the first time it also copies it). */
+    private fun loadVoiceModel() {
+        Thread {
+            try {
+                val model = VoskModelStore.load(this)
+                main.post {
+                    if (!running) return@post
+                    detector = WakeWordDetector(model, wakeWord, ::onWakeFromDetector, ::onDetectorProblem)
+                    RideState.message = ""
+                    say("Ride mode is on. Say $wakeWord.")
+                }
+            } catch (e: Throwable) {
+                main.post {
+                    RideState.message = "Voice model problem: ${e.message}"
+                    shutDown()
+                }
+            }
+        }.start()
     }
 
     private fun shutDown() {
@@ -136,14 +164,27 @@ class RideService : Service() {
         awaitingName = false
         pendingChoice = null
         main.removeCallbacksAndMessages(null)
+        detector?.stop()
+        detector = null
+        VoskModelStore.release()
         listener?.destroy()
         listener = null
         speaker?.shutdown()
         speaker = null
         micRouter?.release()
         micRouter = null
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
         RideState.phase = RidePhase.Stopped
         RideState.heard = ""
+    }
+
+    /** Stops the phone's CPU from sleeping, so listening carries on with the screen off. */
+    private fun keepCpuAwake() {
+        val power = getSystemService(PowerManager::class.java)
+        wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RideAssistant:ride").apply {
+            acquire(WAKE_LOCK_MAX_MS)
+        }
     }
 
     // ---------------------------------------------------------------- contacts
@@ -175,7 +216,68 @@ class RideService : Service() {
         }.start()
     }
 
-    // ---------------------------------------------------------------- listening
+    // ---------------------------------------------------------------- waiting for the wake word
+
+    /** Back to the quiet state: only the offline detector is listening. */
+    private fun beginWakeListening() {
+        if (!running) return
+        main.removeCallbacks(wakeRunnable)
+        listener?.cancel()
+        micRouter?.release() // earbuds back to normal music mode
+
+        // While a phone call is going on, the mic belongs to the call: check again shortly.
+        if (audio.mode == AudioManager.MODE_IN_CALL || audio.mode == AudioManager.MODE_RINGTONE) {
+            RideState.phase = RidePhase.Listening
+            RideState.message = "On a call. I'll listen again when it ends."
+            main.postDelayed(wakeRunnable, 2_000)
+            return
+        }
+
+        if (RideState.message.startsWith("On a call")) RideState.message = ""
+        RideState.phase = RidePhase.Listening
+        detector?.start()
+    }
+
+    /** The detector heard the wake word. It calls this from its own thread. */
+    private fun onWakeFromDetector() {
+        main.post {
+            if (!running) return@post
+            detector?.stop()
+            resetConversation()
+            askForCommand()
+        }
+    }
+
+    private fun onDetectorProblem(problem: String) {
+        main.post {
+            if (!running) return@post
+            RideState.message = "$problem. Trying again..."
+            main.removeCallbacks(wakeRunnable)
+            main.postDelayed(wakeRunnable, 3_000)
+        }
+    }
+
+    /** The orb was tapped: act as if the wake word had been said. */
+    private fun talkNow() {
+        if (RideState.phase == RidePhase.Speaking) return
+        detector?.stop()
+        main.removeCallbacks(listenRunnable)
+        main.removeCallbacks(wakeRunnable)
+        listener?.cancel()
+        resetConversation()
+        askForCommand()
+    }
+
+    private fun resetConversation() {
+        awaitingCommand = false
+        awaitingName = false
+        pendingChoice = null
+        missedAnswers = 0
+    }
+
+    private fun isWaitingForAnswer() = awaitingCommand || awaitingName || pendingChoice != null
+
+    // ---------------------------------------------------------------- listening for the command
 
     private fun scheduleListen(delayMs: Long) {
         main.removeCallbacks(listenRunnable)
@@ -184,14 +286,13 @@ class RideService : Service() {
 
     private fun listenNow() {
         if (!running) return
-
-        // While a phone call is going on, the mic belongs to the call: check again shortly.
-        if (audio.mode == AudioManager.MODE_IN_CALL || audio.mode == AudioManager.MODE_RINGTONE) {
-            RideState.message = "On a call. I'll listen again when it ends."
-            scheduleListen(2_000)
+        if (!isWaitingForAnswer()) {
+            beginWakeListening()
             return
         }
 
+        micRouter?.route() // use the earbuds' mic just for this short moment
+        RideState.phase = RidePhase.AwaitingCommand
         try {
             listener?.start()
         } catch (e: Exception) {
@@ -220,7 +321,7 @@ class RideService : Service() {
             return
         }
 
-        // 3) We said "Yes?" and this is the command.
+        // 3) We said "Yes?" and this is the command. They may even repeat the wake word first.
         if (awaitingCommand) {
             awaitingCommand = false
             val repeatedWake = texts.firstNotNullOfOrNull { wakeMatcher.find(it) }
@@ -232,13 +333,7 @@ class RideService : Service() {
             return
         }
 
-        // 4) Normal waiting: is the wake word in there? Check every guess.
-        for (text in texts) {
-            val match = wakeMatcher.find(text) ?: continue
-            if (match.rest.isNotBlank()) runCommand(match.rest) else askForCommand()
-            return
-        }
-        scheduleListen(150)
+        beginWakeListening()
     }
 
     /** Called when speech recognition failed or heard nothing. */
@@ -261,10 +356,13 @@ class RideService : Service() {
             SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
             SpeechRecognizer.ERROR_SERVER -> {
                 RideState.message = "Speech recognition needs an internet connection"
-                scheduleListen(2_500)
+                giveUpAfterTwoMisses("I can't reach the internet. I need it to understand commands.")
             }
 
-            else -> scheduleListen(800)
+            else -> {
+                RideState.message = "Speech recognition problem (code $code)"
+                giveUpAfterTwoMisses("Sorry, speech recognition isn't working right now.")
+            }
         }
     }
 
@@ -274,18 +372,22 @@ class RideService : Service() {
             say("Okay, cancelled.")
             return
         }
-        if (awaitingCommand || awaitingName) {
-            missedAnswers++
-            if (missedAnswers >= 2) {
-                awaitingCommand = false
-                awaitingName = false
-                say("I didn't catch that.")
-            } else {
-                scheduleListen(150)
-            }
+        giveUpAfterTwoMisses("I didn't catch that.")
+    }
+
+    /** Try listening once more; after the second miss, say `message` and go back to waiting. */
+    private fun giveUpAfterTwoMisses(message: String) {
+        if (!isWaitingForAnswer()) {
+            beginWakeListening()
             return
         }
-        scheduleListen(150)
+        missedAnswers++
+        if (missedAnswers >= 2) {
+            resetConversation()
+            say(message)
+        } else {
+            scheduleListen(300)
+        }
     }
 
     // ---------------------------------------------------------------- commands
@@ -294,6 +396,7 @@ class RideService : Service() {
         awaitingCommand = true
         missedAnswers = 0
         RideState.message = ""
+        RideState.heard = ""
         say("Yes?")
     }
 
@@ -332,7 +435,9 @@ class RideService : Service() {
         say("Calling ${contact.name}") {
             if (calls?.place(contact.number) == true) {
                 RideState.message = "Calling ${contact.name}"
-                scheduleListen(5_000)
+                // Give the phone a few seconds to start the call; the wake listener
+                // then waits by itself until the call is over.
+                main.postDelayed(wakeRunnable, 5_000)
             } else {
                 say("I couldn't place the call. Please allow phone permission for Ride Assistant.")
             }
@@ -341,19 +446,23 @@ class RideService : Service() {
 
     // ---------------------------------------------------------------- speaking
 
-    /** Say something, then run `after` (or simply go back to listening). */
+    /** Say something, then run `after` (or simply carry on: listen for the answer, or wait for the wake word). */
     private fun say(text: String, after: (() -> Unit)? = null) {
         if (!running) return
-        listener?.cancel()                    // don't listen to ourselves
+        detector?.stop()                      // the mic is only for listening to you...
+        listener?.cancel()                    // ...not for hearing ourselves
         main.removeCallbacks(listenRunnable)
+        main.removeCallbacks(wakeRunnable)
         RideState.phase = RidePhase.Speaking
         RideState.message = text
 
         speaker?.speak(text) {
             if (!running) return@speak
-            val waitingForAnswer = awaitingCommand || awaitingName || pendingChoice != null
-            RideState.phase = if (waitingForAnswer) RidePhase.AwaitingCommand else RidePhase.Listening
-            if (after != null) after() else scheduleListen(200)
+            when {
+                after != null -> after()
+                isWaitingForAnswer() -> scheduleListen(150)
+                else -> beginWakeListening()
+            }
         }
     }
 
@@ -369,6 +478,10 @@ class RideService : Service() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val talk = PendingIntent.getService(
+            this, 2, Intent(this, RideService::class.java).setAction(ACTION_TALK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         val stop = PendingIntent.getService(
             this, 1, Intent(this, RideService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -379,6 +492,7 @@ class RideService : Service() {
             .setContentTitle("Ride Mode is on")
             .setContentText("Say \"${SettingsStore(this).wakeWord}\" and a command")
             .setContentIntent(openApp)
+            .addAction(0, "Talk", talk)
             .addAction(0, "Stop", stop)
             .setOngoing(true)
             .build()
@@ -388,8 +502,10 @@ class RideService : Service() {
 
     companion object {
         private const val ACTION_STOP = "com.rideassistant.action.STOP"
+        private const val ACTION_TALK = "com.rideassistant.action.TALK"
         private const val CHANNEL_ID = "ride_mode"
         private const val NOTIFICATION_ID = 1
+        private const val WAKE_LOCK_MAX_MS = 10 * 60 * 60 * 1000L // 10 hours is longer than any ride
 
         /** Everything Ride Mode needs the user to allow. */
         fun requiredPermissions(): Array<String> = buildList {
@@ -410,6 +526,11 @@ class RideService : Service() {
 
         fun stop(context: Context) {
             context.stopService(Intent(context, RideService::class.java))
+        }
+
+        /** Same as saying the wake word: the assistant answers "Yes?" and listens. */
+        fun talk(context: Context) {
+            context.startService(Intent(context, RideService::class.java).setAction(ACTION_TALK))
         }
     }
 }

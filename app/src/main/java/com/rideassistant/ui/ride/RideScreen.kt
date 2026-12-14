@@ -1,11 +1,12 @@
 // Screen 3: "Ride Mode".
 // Glowing voice orb in the middle, and six quick-action tiles underneath.
 // The status text shows what the background service is really doing (see service/RideState).
-// Tap the orb to switch Ride Mode off and on.
+// Tap the orb (or the wake word text) to talk right away; hold the orb to switch Ride Mode off.
 package com.rideassistant.ui.ride
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Call
@@ -68,7 +70,8 @@ fun RideScreen(
     phase: RidePhase,
     message: String,
     heard: String,
-    onToggleRide: () -> Unit,
+    onTalk: () -> Unit,
+    onStopRide: () -> Unit,
     onOpenMenu: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onQuickAction: (String) -> Unit = {},
@@ -89,13 +92,19 @@ fun RideScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
+            // Tap = talk now (same as saying the wake word). Hold = switch Ride Mode off.
             VoiceOrb(
-                modifier = Modifier.clip(CircleShape).clickable(onClick = onToggleRide),
+                modifier = Modifier.clip(CircleShape).combinedClickable(onClick = onTalk, onLongClick = onStopRide),
                 diameter = 230.dp,
                 listening = phase == RidePhase.Listening || phase == RidePhase.AwaitingCommand,
             )
             Spacer(Modifier.height(18.dp))
-            Text(wakeWord, style = RideText.Display, textAlign = TextAlign.Center)
+            Text(
+                text = wakeWord,
+                style = RideText.Display,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onTalk),
+            )
             Spacer(Modifier.height(4.dp))
             Text(
                 text = subtitleFor(phase, message),
@@ -123,7 +132,7 @@ fun RideScreen(
 private fun subtitleFor(phase: RidePhase, message: String): String = when {
     phase == RidePhase.Stopped -> message.ifBlank { "Tap the orb to start" }
     message.isNotBlank() -> message
-    else -> "How can I help you?"
+    else -> "How can I help you?\nTap to talk, hold the orb to stop"
 }
 
 private fun statusFor(phase: RidePhase): Pair<String, Color> = when (phase) {

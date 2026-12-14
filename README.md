@@ -41,3 +41,13 @@ See `docs/architecture.md` for how the pieces talk to each other.
 - `docs/ui-reference.webp`: the target UI design
 - `docs/web-prototype.html`: an early browser demo of the flow (open in Chrome)
 - `docs/architecture.md`: how the app works
+
+## Offline wake word
+
+The wake word ("Hey Ride") is detected on the phone with [Vosk](https://alphacephei.com/vosk/), so it needs no internet and does not interrupt music. The voice model (about 54 MB) is not stored in git. Before building, run:
+
+```powershell
+.\scripts\get-voice-model.ps1
+```
+
+Commands after the wake word ("call Amma") still use Google speech recognition, so they need the internet.

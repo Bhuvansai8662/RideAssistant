@@ -1,0 +1,105 @@
+// Waits for the wake word ("Hey Ride") using the offline speech engine.
+//
+// Why this exists: the Google speech recogniser was being restarted over and over to "wait" for
+// the wake word. Every restart grabbed the audio, which made Spotify and other music stutter and
+// stop. This detector just records quietly from the microphone and checks the sound on the
+// phone itself. It does not use the internet and never takes over the music.
+//
+// start() begins listening on its own thread. When the wake word is heard it calls onWake() once
+// and stops by itself. Call start() again to listen again. stop() frees the microphone, which the
+// Google recogniser needs when it listens for the actual command.
+package com.rideassistant.voice
+
+import android.annotation.SuppressLint
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import org.vosk.Model
+import org.vosk.Recognizer
+
+class WakeWordDetector(
+    private val model: Model,
+    private val wakeWord: String,
+    private val onWake: () -> Unit,
+    private val onProblem: (String) -> Unit,
+) {
+    @Volatile private var stopRequested = false
+    private var thread: Thread? = null
+
+    fun start() {
+        if (thread?.isAlive == true) return
+        stopRequested = false
+        thread = Thread(::listenLoop, "wake-word").also { it.start() }
+    }
+
+    /** Stops listening and gives the microphone back. */
+    fun stop() {
+        stopRequested = true
+        val worker = thread
+        thread = null
+        // The loop checks the flag every tenth of a second; wait briefly for the mic to be released.
+        if (worker != null && worker !== Thread.currentThread()) worker.join(700)
+    }
+
+    @SuppressLint("MissingPermission") // RideService checks the microphone permission before it starts
+    private fun listenLoop() {
+        val bufferSize = maxOf(
+            AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT),
+            SAMPLE_RATE, // at least half a second
+        )
+        val record = try {
+            AudioRecord(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                bufferSize,
+            )
+        } catch (e: Exception) {
+            onProblem("Could not open the microphone")
+            return
+        }
+        if (record.state != AudioRecord.STATE_INITIALIZED) {
+            record.release()
+            onProblem("The microphone is busy")
+            return
+        }
+
+        val recognizer = Recognizer(model, SAMPLE_RATE.toFloat(), WakeResult.grammarFor(wakeWord))
+        recognizer.setWords(true) // we need the confidence of each word
+        val chunk = ShortArray(SAMPLE_RATE / 10) // one tenth of a second
+
+        try {
+            record.startRecording()
+            while (!stopRequested) {
+                val read = record.read(chunk, 0, chunk.size)
+                if (read < 0) {
+                    onProblem("The microphone stopped")
+                    return
+                }
+                if (read == 0) continue
+
+                // true means "you stopped talking, here is the finished sentence"
+                if (recognizer.acceptWaveForm(chunk, read) && WakeResult.heardWake(recognizer.result, wakeWord)) {
+                    stopRequested = true
+                    onWake()
+                    return
+                }
+            }
+        } catch (e: Exception) {
+            onProblem("Listening failed: ${e.message}")
+        } finally {
+            try {
+                record.stop()
+            } catch (e: IllegalStateException) {
+                // Already stopped: nothing to do
+            }
+            record.release()
+            recognizer.close()
+        }
+    }
+
+    private companion object {
+        const val SAMPLE_RATE = 16_000 // what the voice model expects
+    }
+}

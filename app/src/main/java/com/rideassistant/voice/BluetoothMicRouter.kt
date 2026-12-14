@@ -1,4 +1,7 @@
-// Asks Android to use the Bluetooth earbuds' microphone (instead of the phone's) while Ride Mode runs.
+// Asks Android to use the Bluetooth earbuds' microphone (instead of the phone's).
+// Only used for the few seconds while the assistant listens for a command: switching the earbuds
+// to their microphone mode lowers the music quality (and can pause some players), so it is
+// released again as soon as the command has been heard.
 // If there are no earbuds with a mic, or Android refuses, nothing changes and the phone mic is used.
 package com.rideassistant.voice
 
@@ -13,6 +16,7 @@ class BluetoothMicRouter(context: Context) {
     private var routed = false
 
     fun route() {
+        if (routed) return
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val earbuds = audio.availableCommunicationDevices.firstOrNull {

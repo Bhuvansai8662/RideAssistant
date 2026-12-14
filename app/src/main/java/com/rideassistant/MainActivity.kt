@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -39,7 +40,7 @@ class MainActivity : ComponentActivity() {
         earbudsMonitor.refresh()
         when {
             RideService.hasMicPermission(this) -> {
-                RideService.start(this)
+                launchRide()
                 if (results[Manifest.permission.CALL_PHONE] == false) {
                     toast("Without phone permission I can listen, but I can't place calls.")
                 }
@@ -84,9 +85,33 @@ class MainActivity : ComponentActivity() {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isEmpty()) {
-            RideService.start(this)
+            launchRide()
         } else {
             ridePermissionLauncher.launch(missing.toTypedArray())
+        }
+    }
+
+    private fun launchRide() {
+        RideService.start(this)
+        askToSkipBatterySaver()
+    }
+
+    /**
+     * Phones (OnePlus especially) switch off background apps to save battery, which would end
+     * Ride Mode when the app is minimised. Ask once to be excluded from that.
+     */
+    private fun askToSkipBatterySaver() {
+        val power = getSystemService(PowerManager::class.java)
+        val prefs = getSharedPreferences("ride_settings", MODE_PRIVATE)
+        if (power.isIgnoringBatteryOptimizations(packageName) || prefs.getBoolean("asked_battery", false)) return
+
+        prefs.edit().putBoolean("asked_battery", true).apply()
+        try {
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")),
+            )
+        } catch (e: Exception) {
+            toast("For best results, set Ride Assistant's battery use to \"Unrestricted\" in the phone's settings.")
         }
     }
 

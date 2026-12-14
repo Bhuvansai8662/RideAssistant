@@ -11,6 +11,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Keep listening with the screen off -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Ask to be left alone by battery saver, which otherwise kills background apps (OnePlus does this a lot) -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Use the Bluetooth earbuds' microphone -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Read the name of connected Bluetooth earbuds (Android 12 and newer) -->
