@@ -97,17 +97,39 @@ class MainActivity : ComponentActivity() {
 
     private fun launchRide() {
         RideService.start(this)
-        askToSkipBatterySaver()
+        // Two settings pages at once would hide each other: battery first, overlay when we come back.
+        if (!askToSkipBatterySaver()) askToShowOverUnderApps()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (RideService.hasMicPermission(this)) askToShowOverUnderApps()
+    }
+
+    /**
+     * "Display over other apps" lets Ride Assistant open Google Maps or a music app while the phone is
+     * in your pocket. Asked once; nothing is drawn on the screen.
+     */
+    private fun askToShowOverUnderApps() {
+        val prefs = getSharedPreferences("ride_settings", MODE_PRIVATE)
+        if (Settings.canDrawOverlays(this) || prefs.getBoolean("asked_overlay", false)) return
+        prefs.edit().putBoolean("asked_overlay", true).apply()
+        try {
+            toast("Switch on \"Allow display over other apps\" so I can open Maps and music by voice.")
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        } catch (e: Exception) {
+            toast("To open Maps by voice, allow \"Display over other apps\" for Ride Assistant in the phone's settings.")
+        }
     }
 
     /**
      * Phones (OnePlus especially) switch off background apps to save battery, which would end
      * Ride Mode when the app is minimised. Ask once to be excluded from that.
      */
-    private fun askToSkipBatterySaver() {
+    private fun askToSkipBatterySaver(): Boolean {
         val power = getSystemService(PowerManager::class.java)
         val prefs = getSharedPreferences("ride_settings", MODE_PRIVATE)
-        if (power.isIgnoringBatteryOptimizations(packageName) || prefs.getBoolean("asked_battery", false)) return
+        if (power.isIgnoringBatteryOptimizations(packageName) || prefs.getBoolean("asked_battery", false)) return false
 
         prefs.edit().putBoolean("asked_battery", true).apply()
         try {
@@ -117,6 +139,7 @@ class MainActivity : ComponentActivity() {
         } catch (e: Exception) {
             toast("For best results, set Ride Assistant's battery use to \"Unrestricted\" in the phone's settings.")
         }
+        return true
     }
 
     /** True if the user said "Don't ask again" for the microphone, so only Settings can fix it. */

@@ -37,6 +37,8 @@ import androidx.core.content.ContextCompat
 import com.rideassistant.MainActivity
 import com.rideassistant.R
 import com.rideassistant.commands.Command
+import com.rideassistant.commands.MusicControl
+import com.rideassistant.commands.actions.MediaAction
 import com.rideassistant.commands.CommandParser
 import com.rideassistant.commands.actions.CallAction
 import com.rideassistant.commands.actions.IncomingCallAction
@@ -68,6 +70,7 @@ class RideService : Service() {
     private var calls: CallAction? = null
     private var incomingCalls: IncomingCallAction? = null
     private var music: MusicPauser? = null
+    private var media: MediaAction? = null
     private var voskModel: Model? = null
     private var callDetector: WakeWordDetector? = null  // listens for "answer" / "reject" while ringing
     private var phoneReceiverRegistered = false
@@ -83,6 +86,8 @@ class RideService : Service() {
     // What the assistant is waiting for right now (only one of these is true at a time)
     private var awaitingCommand = false     // after "Yes?": waiting for "call amma"
     private var awaitingName = false        // after "Who should I call?": waiting for a name
+    private var awaitingPlace = false       // after "Where to?": waiting for a place
+    private var awaitingSong = false        // after "What should I play?": waiting for a song
     private var pendingChoice: List<ContactEntry>? = null // after "Which one?": waiting for the pick
     private var awaitingCallReply = false   // phone is ringing: waiting for "answer" or "reject"
     private var missedAnswers = 0
@@ -152,6 +157,7 @@ class RideService : Service() {
         incomingCalls = IncomingCallAction(this)
         speaker = Speaker(this)
         music = MusicPauser(this)
+        media = MediaAction(this)
         micRouter = BluetoothMicRouter(this)
         listener = SpeechListener(this, ::onHeard, ::onListenError)
         running = true
@@ -204,6 +210,8 @@ class RideService : Service() {
         running = false
         awaitingCommand = false
         awaitingName = false
+        awaitingPlace = false
+        awaitingSong = false
         pendingChoice = null
         awaitingCallReply = false
         main.removeCallbacksAndMessages(null)
@@ -332,11 +340,13 @@ class RideService : Service() {
     private fun resetConversation() {
         awaitingCommand = false
         awaitingName = false
+        awaitingPlace = false
+        awaitingSong = false
         pendingChoice = null
         missedAnswers = 0
     }
 
-    private fun isWaitingForAnswer() = awaitingCommand || awaitingName || pendingChoice != null
+    private fun isWaitingForAnswer() = awaitingCommand || awaitingName || awaitingPlace || awaitingSong || pendingChoice != null
 
     // ---------------------------------------------------------------- listening for the command
 
@@ -382,6 +392,18 @@ class RideService : Service() {
         if (awaitingName) {
             awaitingName = false
             doCall(best)
+            return
+        }
+
+        // 2b) We asked "Where to?" / "What should I play?" and this is the answer.
+        if (awaitingPlace) {
+            awaitingPlace = false
+            doNavigate(best)
+            return
+        }
+        if (awaitingSong) {
+            awaitingSong = false
+            runCommand("play $best")
             return
         }
 
@@ -472,8 +494,11 @@ class RideService : Service() {
         missedAnswers = 0
         when (val command = CommandParser.parse(text)) {
             is Command.Call -> doCall(command.name)
+            is Command.Navigate -> doNavigate(command.place)
+            is Command.Music -> doMusic(command.control)
+            is Command.Play -> doPlay(command)
             Command.Cancel -> say("Okay.")
-            is Command.Unknown -> say("Sorry, I didn't get that. Try saying call, and then a name.")
+            is Command.Unknown -> say("Sorry, I didn't get that. You can say call, navigate, play, pause or next.")
         }
     }
 
@@ -491,6 +516,74 @@ class RideService : Service() {
                 say("Which one? " + result.options.joinToString(" or ") { it.name })
             }
             ContactMatcher.Result.NotFound -> say("I couldn't find $spokenName in your contacts.")
+        }
+    }
+
+    // ---------------------------------------------------------------- navigate and music
+
+    private fun doNavigate(place: String) {
+        if (place.isBlank()) {
+            awaitingPlace = true
+            missedAnswers = 0
+            say("Where to?")
+            return
+        }
+        say("Navigating to $place") {
+            music?.resume() // Maps will talk by itself; let the music carry on quietly
+            if (media?.navigate(place) == true) {
+                RideState.message = "Navigating to $place"
+            } else {
+                say("I couldn't open Google Maps.")
+                return@say
+            }
+            main.postDelayed(wakeRunnable, 2_500)
+        }
+    }
+
+    /** Pause / play / next / previous / volume. */
+    private fun doMusic(control: MusicControl) {
+        val words = when (control) {
+            MusicControl.Pause -> "Pausing."
+            MusicControl.Resume -> "Playing."
+            MusicControl.Next -> "Next song."
+            MusicControl.Previous -> "Previous song."
+            MusicControl.VolumeUp -> "Volume up."
+            MusicControl.VolumeDown -> "Volume down."
+            MusicControl.VolumeMax -> "Full volume."
+            MusicControl.Mute -> "Muted."
+            MusicControl.Unmute -> "Unmuted."
+        }
+        say(words) {
+            // Give the music back first (it restarts by itself), then press the button
+            // so the button has the last word: a pause must stay paused.
+            music?.resume()
+            main.postDelayed({
+                media?.control(control)
+                if (control == MusicControl.Next || control == MusicControl.Previous) {
+                    main.postDelayed({ media?.pressKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY) }, 500)
+                }
+            }, MUSIC_SETTLE_MS)
+            main.postDelayed(wakeRunnable, MUSIC_SETTLE_MS + 900)
+        }
+    }
+
+    private fun doPlay(command: Command.Play) {
+        val app = media?.chooseApp(command.app)
+        if (app == null) {
+            val named = command.app?.label ?: "a music app"
+            say("I couldn't find $named on this phone.")
+            return
+        }
+        val what = if (command.query.isBlank()) "music" else command.query
+        say("Playing $what on ${app.label}") {
+            music?.resume() // the app must be free to start playing
+            if (media?.play(command.query, app) == true) {
+                RideState.message = "Playing $what on ${app.label}"
+            } else {
+                say("I couldn't open ${app.label}.")
+                return@say
+            }
+            main.postDelayed(wakeRunnable, 3_000)
         }
     }
 
@@ -694,6 +787,7 @@ class RideService : Service() {
         private const val ACTION_TALK = "com.rideassistant.action.TALK"
         private const val CHANNEL_ID = "ride_mode"
         private const val NOTIFICATION_ID = 1
+        private const val MUSIC_SETTLE_MS = 800L // lets the music app react to getting the sound back
         private const val LISTEN_WATCHDOG_MS = 12_000L // longer than Google's own listening time
         private const val WAKE_LOCK_MAX_MS = 10 * 60 * 60 * 1000L // 10 hours is longer than any ride
         private const val CALL_REPLY_WAIT_MS = 25_000L

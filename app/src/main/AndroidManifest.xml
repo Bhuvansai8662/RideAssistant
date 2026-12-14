@@ -20,6 +20,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Ask to be left alone by battery saver, which otherwise kills background apps (OnePlus does this a lot) -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Open Google Maps or your music app by voice while the phone is in your pocket (Android blocks that otherwise) -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Use the Bluetooth earbuds' microphone -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Read the name of connected Bluetooth earbuds (Android 12 and newer) -->
@@ -36,6 +38,14 @@
     <!-- Android 11+ hides other apps from us unless we say we need them:
          the speech recogniser (Google app) and the text-to-speech voice. -->
     <queries>
+        <!-- Music apps "play <song>" can open, and Google Maps for "navigate" -->
+        <package android:name="com.spotify.music" />
+        <package android:name="com.google.android.apps.youtube.music" />
+        <package android:name="com.jio.media.jiobeats" />
+        <package android:name="com.gaana" />
+        <package android:name="com.bsbportal.music" />
+        <package android:name="com.amazon.mp3" />
+        <package android:name="com.google.android.apps.maps" />
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
