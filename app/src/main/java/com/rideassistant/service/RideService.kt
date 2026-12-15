@@ -103,6 +103,49 @@ class RideService : Service() {
     }
     private val unknownCallerRunnable = Runnable { announceIncomingCall(null) }
 
+    // Self-repair, every few seconds: if the assistant says it is listening but nothing really is
+    // (a listener died, or it got stuck waiting), set it right so it never needs a restart.
+    private var lastPhase = RidePhase.Stopped
+    private var phaseSince = 0L
+    private val healthCheck = object : Runnable {
+        override fun run() {
+            if (!running) return
+            checkHealth()
+            main.postDelayed(this, HEALTH_CHECK_MS)
+        }
+    }
+
+    private fun checkHealth() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val phase = RideState.phase
+        if (phase != lastPhase) {
+            lastPhase = phase
+            phaseSince = now
+        }
+        val callState = phoneCallState()
+
+        if (callState == TelephonyManager.CALL_STATE_IDLE) {
+            // A leftover call listener holds the mic and blocks everything else
+            if (inCallDetector != null) {
+                callActive = false
+                stopInCallListening()
+            }
+            val quiet = !isWaitingForAnswer() && !awaitingCallReply
+            if (phase == RidePhase.Listening && quiet && detector != null && detector?.isRunning() != true) {
+                beginWakeListening() // it says "Listening" but nothing was listening
+                return
+            }
+            val stuck = (phase == RidePhase.AwaitingCommand || phase == RidePhase.Speaking) && now - phaseSince > STUCK_MS
+            if (stuck && !awaitingCallReply) {
+                resetConversation()
+                beginWakeListening()
+            }
+        } else if (callState == TelephonyManager.CALL_STATE_OFFHOOK && inCallDetector == null && !awaitingCallReply) {
+            callActive = true
+            startInCallListening()
+        }
+    }
+
     // Google's recogniser sometimes goes silent: no result and no error. Without this timer the
     // assistant would wait for it forever and nothing would listen any more.
     private val listenWatchdog = Runnable {
@@ -193,8 +236,10 @@ class RideService : Service() {
                     voskModel = model
                     detector = WakeWordDetector(
                         model, listOf(wakeWord), { onWakeFromDetector() }, ::onDetectorProblem,
+                        minConfidence = WAKE_MIN_CONFIDENCE,
                         onActivity = ::showActivity,
                     )
+                    main.postDelayed(healthCheck, HEALTH_CHECK_MS)
                     RideState.message = ""
                     say("Ride mode is on. Say $wakeWord.")
                 }
@@ -297,16 +342,33 @@ class RideService : Service() {
     // ---------------------------------------------------------------- waiting for the wake word
 
     /** Back to the quiet state: only the offline detector is listening. */
+    /**
+     * Is a call going on? Asks the phone itself. (The audio mode stays "in call" for a moment after
+     * hanging up, which made the in-call listener restart by itself and block the microphone.)
+     */
+    private fun phoneCallState(): Int =
+        try {
+            @Suppress("DEPRECATION")
+            getSystemService(TelephonyManager::class.java).callState
+        } catch (e: SecurityException) {
+            when (audio.mode) {
+                AudioManager.MODE_IN_CALL -> TelephonyManager.CALL_STATE_OFFHOOK
+                AudioManager.MODE_RINGTONE -> TelephonyManager.CALL_STATE_RINGING
+                else -> TelephonyManager.CALL_STATE_IDLE
+            }
+        }
+
     private fun beginWakeListening() {
         if (!running) return
         main.removeCallbacks(wakeRunnable)
         main.removeCallbacks(listenWatchdog)
         listener?.cancel()
+        val callState = phoneCallState()
 
         // While a phone call is going on, the mic belongs to the call: check again shortly.
-        if (audio.mode == AudioManager.MODE_IN_CALL || audio.mode == AudioManager.MODE_RINGTONE) {
+        if (callState != TelephonyManager.CALL_STATE_IDLE) {
             RideState.phase = RidePhase.Listening
-            if (audio.mode == AudioManager.MODE_IN_CALL && inCallDetector == null) {
+            if (callState == TelephonyManager.CALL_STATE_OFFHOOK && inCallDetector == null) {
                 // We missed the "call started" news (e.g. Ride Mode was switched on during the call)
                 callActive = true
                 startInCallListening()
@@ -316,6 +378,10 @@ class RideService : Service() {
             main.postDelayed(wakeRunnable, 2_000)
             return
         }
+
+        // No call: nothing else may be holding the microphone
+        callActive = false
+        stopInCallListening()
 
         // Earbuds mic on: keep it open for the whole ride so "Hey Ride" is heard from a pocket.
         // Off: earbuds go back to normal stereo music and the phone's own mic listens.
@@ -350,6 +416,8 @@ class RideService : Service() {
     /** The orb was tapped: act as if the wake word had been said. */
     private fun talkNow() {
         if (RideState.phase == RidePhase.Speaking) return
+        if (phoneCallState() != TelephonyManager.CALL_STATE_IDLE) return // the mic belongs to the call
+        stopInCallListening()
         detector?.stop()
         main.removeCallbacks(listenRunnable)
         main.removeCallbacks(wakeRunnable)
@@ -383,7 +451,10 @@ class RideService : Service() {
             return
         }
 
-        micRouter?.route() // use the earbuds' mic just for this short moment
+        // Google's recogniser needs the microphone to itself
+        detector?.stop()
+        if (phoneCallState() == TelephonyManager.CALL_STATE_IDLE) stopInCallListening()
+        micRouter?.route() // the earbuds' mic, if it is not open already
         RideState.phase = RidePhase.AwaitingCommand
         try {
             listener?.start()
@@ -884,6 +955,9 @@ class RideService : Service() {
         private const val LISTEN_WATCHDOG_MS = 12_000L // longer than Google's own listening time
         private const val WAKE_LOCK_MAX_MS = 10 * 60 * 60 * 1000L // 10 hours is longer than any ride
         private const val CALL_REPLY_WAIT_MS = 25_000L
+        private const val HEALTH_CHECK_MS = 6_000L
+        private const val STUCK_MS = 45_000L
+        private const val WAKE_MIN_CONFIDENCE = 0.5 // a little easier than for answer/reject, which act on the phone
         private const val UNKNOWN_CALLER_WAIT_MS = 500L // how long to wait for the number before announcing without it
 
         // Words that answer or reject a ringing call

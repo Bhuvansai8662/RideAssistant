@@ -24,6 +24,8 @@ class WakeWordDetector(
     private val onHeard: (phrase: String) -> Unit,
     private val onProblem: (String) -> Unit,
     private val decoys: List<String> = emptyList(),
+    /** How sure the engine must be of each word. Lower = hears you more easily, a few more false alarms. */
+    private val minConfidence: Double = WakeResult.MIN_CONFIDENCE,
     /** Optional: told how loud the mic is (0..1) and the words being picked up, about 5 times a second. */
     private val onActivity: ((level: Float, words: String) -> Unit)? = null,
 ) {
@@ -31,6 +33,9 @@ class WakeWordDetector(
     private var thread: Thread? = null
 
     @Volatile private var running: Thread? = null // the thread that really holds the microphone
+
+    /** Is the microphone loop really running right now? Used to notice a listener that quietly died. */
+    fun isRunning(): Boolean = thread?.isAlive == true && !stopRequested
 
     fun start() {
         if (thread?.isAlive == true) return
@@ -121,7 +126,7 @@ class WakeWordDetector(
                 if (finished) lastFinished = System.currentTimeMillis()
 
                 if (json != null) {
-                    val heard = WakeResult.heardPhrase(json, phrases)
+                    val heard = WakeResult.heardPhrase(json, phrases, minConfidence)
                     if (heard != null) {
                         stopRequested = true
                         onHeard(heard)
@@ -149,7 +154,7 @@ class WakeWordDetector(
         val now = System.currentTimeMillis()
         if (now - lastReport < 200) return
         lastReport = now
-        report((peak / 12_000f).coerceIn(0f, 1f), words)
+        report((peak / 6_000f).coerceIn(0f, 1f), words)
     }
 
     private companion object {
