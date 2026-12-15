@@ -29,7 +29,14 @@ class Speaker(context: Context) {
         engine = TextToSpeech(context.applicationContext) { status -> onEngineReady(status) }
     }
 
-    fun speak(text: String, onDone: (() -> Unit)? = null) {
+    /** `urgent` = drop whatever is queued or being said and speak this right now (incoming calls). */
+    fun speak(text: String, urgent: Boolean = false, onDone: (() -> Unit)? = null) {
+        if (urgent) {
+            whenDone.clear()
+            unfinished.clear() // the old sentences' callbacks must not fire later
+            waiting.clear()
+            engine?.stop()
+        }
         val id = "utterance-${counter++}"
         unfinished.add(id)
         if (onDone != null) whenDone[id] = onDone
@@ -38,7 +45,7 @@ class Speaker(context: Context) {
 
         when {
             failed -> main.post { finish(id) }
-            ready -> engine?.speak(text, TextToSpeech.QUEUE_ADD, null, id)
+            ready -> engine?.speak(text, if (urgent) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, id)
             else -> waiting.add(text to id)
         }
     }

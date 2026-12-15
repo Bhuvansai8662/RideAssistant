@@ -73,6 +73,9 @@ class RideService : Service() {
     private var media: MediaAction? = null
     private var voskModel: Model? = null
     private var callDetector: WakeWordDetector? = null  // listens for "answer" / "reject" while ringing
+    private var inCallDetector: WakeWordDetector? = null // listens for "Hey Ride, end call" during a call
+    private var callActive = false                        // a call is in progress (dialing or talking)
+    private var earbudsMic = true
     private var phoneReceiverRegistered = false
     private var announcedThisRing = false
     private var wakeLock: PowerManager.WakeLock? = null
@@ -152,6 +155,7 @@ class RideService : Service() {
 
         val store = SettingsStore(this)
         wakeWord = store.wakeWord
+        earbudsMic = store.earbudsMic
         wakeMatcher = WakeWordMatcher(wakeWord)
         calls = CallAction(this)
         incomingCalls = IncomingCallAction(this)
@@ -187,7 +191,10 @@ class RideService : Service() {
                 main.post {
                     if (!running) return@post
                     voskModel = model
-                    detector = WakeWordDetector(model, listOf(wakeWord), { onWakeFromDetector() }, ::onDetectorProblem)
+                    detector = WakeWordDetector(
+                        model, listOf(wakeWord), { onWakeFromDetector() }, ::onDetectorProblem,
+                        onActivity = ::showActivity,
+                    )
                     RideState.message = ""
                     say("Ride mode is on. Say $wakeWord.")
                 }
@@ -223,6 +230,9 @@ class RideService : Service() {
         detector = null
         callDetector?.stop()
         callDetector = null
+        inCallDetector?.stop()
+        inCallDetector = null
+        callActive = false
         voskModel = null
         VoskModelStore.release()
         music?.resume()
@@ -237,6 +247,8 @@ class RideService : Service() {
         wakeLock = null
         RideState.phase = RidePhase.Stopped
         RideState.heard = ""
+        RideState.hearing = ""
+        RideState.micLevel = 0f
     }
 
     /** Stops the phone's CPU from sleeping, so listening carries on with the screen off. */
@@ -290,15 +302,24 @@ class RideService : Service() {
         main.removeCallbacks(wakeRunnable)
         main.removeCallbacks(listenWatchdog)
         listener?.cancel()
-        micRouter?.release() // earbuds back to normal music mode
 
         // While a phone call is going on, the mic belongs to the call: check again shortly.
         if (audio.mode == AudioManager.MODE_IN_CALL || audio.mode == AudioManager.MODE_RINGTONE) {
             RideState.phase = RidePhase.Listening
-            RideState.message = "On a call. I'll listen again when it ends."
+            if (audio.mode == AudioManager.MODE_IN_CALL && inCallDetector == null) {
+                // We missed the "call started" news (e.g. Ride Mode was switched on during the call)
+                callActive = true
+                startInCallListening()
+            } else if (inCallDetector == null) {
+                RideState.message = "On a call. I'll listen again when it ends."
+            }
             main.postDelayed(wakeRunnable, 2_000)
             return
         }
+
+        // Earbuds mic on: keep it open for the whole ride so "Hey Ride" is heard from a pocket.
+        // Off: earbuds go back to normal stereo music and the phone's own mic listens.
+        if (earbudsMic) micRouter?.route() else micRouter?.release()
 
         // Nothing is happening any more: let the music carry on by itself.
         music?.resume()
@@ -628,7 +649,7 @@ class RideService : Service() {
                 // Android sends the ringing news twice: first without the number, then with it.
                 // If the number never comes (hidden caller), announce without a name.
                 main.removeCallbacks(unknownCallerRunnable)
-                main.postDelayed(unknownCallerRunnable, 1_000)
+                main.postDelayed(unknownCallerRunnable, UNKNOWN_CALLER_WAIT_MS)
             }
         } else {
             // The call was answered (by hand or by voice) or ended
@@ -639,7 +660,78 @@ class RideService : Service() {
                 main.removeCallbacks(wakeRunnable)
                 main.postDelayed(wakeRunnable, 800)
             }
+            if (state == TelephonyManager.EXTRA_STATE_OFFHOOK) {
+                // Dialing, or talking (answered by hand or by voice): now "Hey Ride, end call" can hang up
+                callActive = true
+                startInCallListening()
+            } else {
+                // The call is over: back to normal listening
+                callActive = false
+                stopInCallListening()
+                if (earbudsMic) micRouter?.forceRoute() // Android resets the audio route after a call
+                main.removeCallbacks(wakeRunnable)
+                main.postDelayed(wakeRunnable, 1_000)
+            }
         }
+    }
+
+    // ---------------------------------------------------------------- hanging up during a call
+
+    /**
+     * While a call is going on (ringing at the other end, or talking), listen for the full phrase
+     * "Hey Ride, end call". Only the full phrase counts, so normal talking cannot cut the call.
+     * Some phones do not let apps hear the microphone during a call; then this simply hears nothing.
+     */
+    private fun startInCallListening() {
+        val model = voskModel ?: return
+        if (!running) return
+        stopInCallListening()
+        detector?.stop()
+        listener?.cancel()
+        callDetector?.let { stopCallListening() }
+        main.removeCallbacks(wakeRunnable)
+        main.removeCallbacks(listenRunnable)
+        RideState.phase = RidePhase.Listening
+        RideState.message = "On a call. Say \"$wakeWord, end call\" to hang up."
+        inCallDetector = WakeWordDetector(
+            model = model,
+            phrases = endCallPhrases(),
+            onHeard = { main.post { onEndCallPhrase() } },
+            onProblem = { main.post { retryInCallListening() } },
+            decoys = listOf(wakeWord, "call", "hang", "end", "cut", "up", "the", "my", "to", "what", "hello"),
+            onActivity = ::showActivity,
+        ).also { it.start() }
+    }
+
+    private fun retryInCallListening() {
+        if (!running || !callActive) return
+        main.postDelayed({ if (running && callActive) startInCallListening() }, 4_000)
+    }
+
+    private fun stopInCallListening() {
+        inCallDetector?.stop()
+        inCallDetector = null
+    }
+
+    private fun endCallPhrases() = listOf("end call", "hang up", "cut the call", "cut call", "disconnect")
+        .map { "$wakeWord $it" }
+
+    private fun onEndCallPhrase() {
+        if (!running || !callActive) return
+        stopInCallListening()
+        if (incomingCalls?.reject() == true) {
+            RideState.message = "Call ended"
+            say("Call ended.")
+        } else {
+            RideState.message = "I couldn't end the call. Allow answering calls for Ride Assistant."
+            startInCallListening()
+        }
+    }
+
+    /** What the microphone is hearing: shown on the Ride screen so you can see it works. */
+    private fun showActivity(level: Float, words: String) {
+        RideState.micLevel = level
+        RideState.hearing = words.replace("[unk]", "").replace("unk", "").trim()
     }
 
     private fun announceIncomingCall(number: String?) {
@@ -676,7 +768,7 @@ class RideService : Service() {
             hasNumber -> "Incoming call from ${spokenDigits(lastNumber)}."
             else -> "Incoming call from an unknown number."
         }
-        say("$who Say answer or reject.") { startCallListening() }
+        say("$who Say answer or reject.", urgent = true) { startCallListening() }
     }
 
     /** After the announcement: wait (offline) for "answer" or "reject". */
@@ -695,6 +787,7 @@ class RideService : Service() {
             onHeard = { word -> main.post { onCallWord(word) } },
             onProblem = { main.post { stopCallListening(); beginWakeListening() } },
             decoys = CALL_DECOYS,
+            onActivity = ::showActivity,
         ).also { it.start() }
         main.removeCallbacks(callReplyTimeout)
         main.postDelayed(callReplyTimeout, CALL_REPLY_WAIT_MS)
@@ -710,7 +803,7 @@ class RideService : Service() {
     private fun onCallWord(word: String) {
         if (!running || !awaitingCallReply) return
         stopCallListening()
-        if (word == "answer" || word == "accept") {
+        if (word in ANSWER_WORDS) {
             if (incomingCalls?.answer() == true) {
                 RideState.message = "Call answered"
                 main.removeCallbacks(wakeRunnable)
@@ -726,7 +819,7 @@ class RideService : Service() {
     // ---------------------------------------------------------------- speaking
 
     /** Say something, then run `after` (or simply carry on: listen for the answer, or wait for the wake word). */
-    private fun say(text: String, after: (() -> Unit)? = null) {
+    private fun say(text: String, urgent: Boolean = false, after: (() -> Unit)? = null) {
         if (!running) return
         music?.pause()                        // music waits while we talk and listen
         detector?.stop()                      // the mic is only for listening to you...
@@ -737,7 +830,7 @@ class RideService : Service() {
         RideState.phase = RidePhase.Speaking
         RideState.message = text
 
-        speaker?.speak(text) {
+        speaker?.speak(text, urgent) {
             if (!running) return@speak
             when {
                 after != null -> after()
@@ -791,14 +884,16 @@ class RideService : Service() {
         private const val LISTEN_WATCHDOG_MS = 12_000L // longer than Google's own listening time
         private const val WAKE_LOCK_MAX_MS = 10 * 60 * 60 * 1000L // 10 hours is longer than any ride
         private const val CALL_REPLY_WAIT_MS = 25_000L
+        private const val UNKNOWN_CALLER_WAIT_MS = 500L // how long to wait for the number before announcing without it
 
         // Words that answer or reject a ringing call
-        private val CALL_WORDS = listOf("answer", "accept", "reject", "decline")
+        private val CALL_WORDS = listOf("answer", "accept", "reject", "decline", "cut", "hang up", "end call")
+        private val ANSWER_WORDS = setOf("answer", "accept")
 
         // Ordinary words the engine may pick instead (tested: without these, "ride" was heard as "reject")
         private val CALL_DECOYS = listOf(
             "ride", "right", "bike", "rid", "red", "my", "i", "like", "to", "hello",
-            "call", "what", "is", "the", "how", "are", "you",
+            "call", "what", "is", "the", "how", "are", "you", "but", "cat", "hat", "front", "and", "end", "hang",
         )
 
         /** Everything Ride Mode needs the user to allow. */

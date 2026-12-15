@@ -135,6 +135,15 @@ class WakeResultTest {
     }
 
     @Test
+    fun endCallNeedsTheWholePhrase() {
+        val phrases = listOf("hey ride end call", "hey ride hang up")
+        val full = """{"result":[{"conf":0.9,"end":1.0,"start":0.5,"word":"hey"},{"conf":0.9,"end":1.3,"start":1.0,"word":"ride"},{"conf":0.9,"end":1.6,"start":1.3,"word":"end"},{"conf":0.9,"end":2.0,"start":1.6,"word":"call"}]}"""
+        val onlyEnd = """{"result":[{"conf":0.9,"end":1.6,"start":1.3,"word":"end"},{"conf":0.9,"end":2.0,"start":1.6,"word":"call"}]}"""
+        assertEquals("hey ride end call", WakeResult.heardPhrase(full, phrases))
+        assertEquals(null, WakeResult.heardPhrase(onlyEnd, phrases))
+    }
+
+    @Test
     fun grammarContainsOnlyThePhraseAndUnknown() {
         assertEquals("""["hey ride", "[unk]"]""", WakeResult.grammarFor("  Hey, Ride! "))
     }

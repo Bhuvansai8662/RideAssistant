@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -70,6 +71,8 @@ fun RideScreen(
     phase: RidePhase,
     message: String,
     heard: String,
+    micLevel: Float = 0f,
+    hearing: String = "",
     onTalk: () -> Unit,
     onStopRide: () -> Unit,
     onToggleRide: () -> Unit,
@@ -112,6 +115,32 @@ fun RideScreen(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 12.dp),
             )
+            if (phase != RidePhase.Stopped) {
+                // Proof that the phone hears you: a small level bar and the words it picks up
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier
+                        .width(120.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color.White.copy(alpha = 0.15f)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(micLevel.coerceIn(0.03f, 1f))
+                            .background(SuccessGreen),
+                    )
+                }
+                if (hearing.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Hearing: $hearing",
+                        style = RideText.Caption.copy(color = TextSecondary.copy(alpha = 0.6f)),
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
             if (heard.isNotBlank() && phase != RidePhase.Stopped) {
                 Spacer(Modifier.height(10.dp))
                 Text(

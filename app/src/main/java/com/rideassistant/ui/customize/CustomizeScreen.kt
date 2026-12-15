@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -59,6 +60,8 @@ import com.rideassistant.ui.theme.TextSecondary
 fun CustomizeScreen(
     wakeWord: String,
     onWakeWordChange: (String) -> Unit,
+    earbudsMic: Boolean,
+    onEarbudsMicChange: (Boolean) -> Unit,
     contacts: List<QuickContact>,
     onAddContact: (QuickContact) -> Unit,
     onRemoveContact: (QuickContact) -> Unit,
@@ -102,6 +105,8 @@ fun CustomizeScreen(
             Spacer(Modifier.height(22.dp))
 
             WakeWordCard(wakeWord = wakeWord, onWakeWordChange = onWakeWordChange)
+            Spacer(Modifier.height(16.dp))
+            EarbudsMicCard(on = earbudsMic, onChange = onEarbudsMicChange)
             Spacer(Modifier.height(16.dp))
             QuickContactsCard(
                 contacts = contacts,
@@ -166,6 +171,27 @@ private fun WakeWordCard(wakeWord: String, onWakeWordChange: (String) -> Unit) {
                     )
                 }
             }
+        }
+    }
+}
+
+/** Switch: hear the wake word through the earbuds' mic (works from a pocket, but music sounds like a call). */
+@Composable
+private fun EarbudsMicCard(on: Boolean, onChange: (Boolean) -> Unit) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 28.dp) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                CardHeader(
+                    icon = Icons.Rounded.Mic,
+                    title = "Earbuds mic",
+                    subtitle = if (on) "On: hears you from a pocket. Music sounds like a call while riding."
+                    else "Off: music stays stereo, but the phone must hear you.",
+                )
+            }
+            Switch(checked = on, onCheckedChange = onChange)
         }
     }
 }

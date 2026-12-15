@@ -67,6 +67,7 @@ fun RideAssistantApp(
     }
     var screen by rememberSaveable { mutableStateOf(Screen.Connect) }
     var wakeWord by rememberSaveable { mutableStateOf(store.wakeWord) }
+    var earbudsMic by rememberSaveable { mutableStateOf(store.earbudsMic) }
     val contacts = rememberSaveable(saver = contactsSaver) {
         mutableStateListOf<QuickContact>().apply { addAll(store.quickContacts) }
     }
@@ -97,6 +98,11 @@ fun RideAssistantApp(
                         wakeWord = it
                         store.wakeWord = it
                     },
+                    earbudsMic = earbudsMic,
+                    onEarbudsMicChange = {
+                        earbudsMic = it
+                        store.earbudsMic = it
+                    },
                     contacts = contacts,
                     onAddContact = {
                         contacts.add(it)
@@ -120,6 +126,8 @@ fun RideAssistantApp(
                     phase = RideState.phase,
                     message = RideState.message,
                     heard = RideState.heard,
+                    micLevel = RideState.micLevel,
+                    hearing = RideState.hearing,
                     // Tap the orb (or "Hey Ride") to talk without saying the wake word.
                     // If Ride Mode is off, a tap switches it on. Holding the orb switches it off.
                     onTalk = {

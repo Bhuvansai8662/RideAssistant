@@ -28,4 +28,10 @@ object RideState {
 
     /** The last thing the phone heard you say. */
     var heard by mutableStateOf("")
+
+    /** How loud the microphone is right now, 0 to 1. Shows that the phone really hears something. */
+    var micLevel by mutableStateOf(0f)
+
+    /** Words the offline listener is picking up right now (even when they are not the wake word). */
+    var hearing by mutableStateOf("")
 }

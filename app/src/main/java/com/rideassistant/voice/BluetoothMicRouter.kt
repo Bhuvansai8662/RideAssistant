@@ -33,6 +33,12 @@ class BluetoothMicRouter(context: Context) {
         }
     }
 
+    /** Open the earbuds' mic again, e.g. after a phone call ended and Android reset the audio route. */
+    fun forceRoute() {
+        routed = false
+        route()
+    }
+
     fun release() {
         if (!routed) return
         try {

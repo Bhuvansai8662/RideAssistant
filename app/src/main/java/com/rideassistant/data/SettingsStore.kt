@@ -12,6 +12,11 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_WAKE_WORD, null) ?: SampleData.WAKE_WORD
         set(value) = prefs.edit().putString(KEY_WAKE_WORD, value).apply()
 
+    /** Listen for the wake word through the earbuds' microphone (works from a pocket; music sounds like a call). */
+    var earbudsMic: Boolean
+        get() = prefs.getBoolean(KEY_EARBUDS_MIC, true)
+        set(value) = prefs.edit().putBoolean(KEY_EARBUDS_MIC, value).apply()
+
     var quickContacts: List<QuickContact>
         get() {
             val saved = prefs.getString(KEY_CONTACTS, null) ?: return SampleData.quickContacts
@@ -30,6 +35,7 @@ class SettingsStore(context: Context) {
     private fun clean(text: String) = text.replace(Regex("[\\t\\n\\r]"), " ")
 
     private companion object {
+        const val KEY_EARBUDS_MIC = "earbuds_mic"
         const val KEY_WAKE_WORD = "wake_word"
         const val KEY_CONTACTS = "quick_contacts"
     }

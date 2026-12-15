@@ -24,6 +24,8 @@ class WakeWordDetector(
     private val onHeard: (phrase: String) -> Unit,
     private val onProblem: (String) -> Unit,
     private val decoys: List<String> = emptyList(),
+    /** Optional: told how loud the mic is (0..1) and the words being picked up, about 5 times a second. */
+    private val onActivity: ((level: Float, words: String) -> Unit)? = null,
 ) {
     @Volatile private var stopRequested = false
     private var thread: Thread? = null
@@ -87,13 +89,28 @@ class WakeWordDetector(
                 }
                 if (read == 0) continue
 
+                // Quiet voice from a pocket or under a helmet: make it louder before the engine hears it.
+                var peak = 0
+                for (i in 0 until read) peak = maxOf(peak, kotlin.math.abs(chunk[i].toInt()))
+                val gain = when {
+                    peak < 2_500 -> 4
+                    peak < 8_000 -> 2
+                    else -> 1
+                }
+                if (gain > 1) {
+                    for (i in 0 until read) chunk[i] = (chunk[i] * gain).coerceIn(-32768, 32767).toShort()
+                }
+
                 // true means "you stopped talking, here is the finished sentence"
                 val finished = recognizer.acceptWaveForm(chunk, read)
                 var json: String? = null
                 if (finished) {
                     json = recognizer.result
-                } else if (WakeResult.partialHas(recognizer.partialResult, phrases) ||
-                    System.currentTimeMillis() - lastFinished > MAX_WITHOUT_PAUSE_MS
+                }
+                val partial = if (finished) "" else recognizer.partialResult
+                reportActivity(peak, WakeResult.partialTextOf(partial))
+                if (!finished && (WakeResult.partialHas(partial, phrases) ||
+                        System.currentTimeMillis() - lastFinished > MAX_WITHOUT_PAUSE_MS)
                 ) {
                     // With music or road noise there may never be a pause, so the sentence would
                     // never be finished. The phrase is already in the half-finished text (or too
@@ -123,6 +140,16 @@ class WakeWordDetector(
             record.release()
             recognizer.close()
         }
+    }
+
+    private var lastReport = 0L
+
+    private fun reportActivity(peak: Int, words: String) {
+        val report = onActivity ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastReport < 200) return
+        lastReport = now
+        report((peak / 12_000f).coerceIn(0f, 1f), words)
     }
 
     private companion object {
