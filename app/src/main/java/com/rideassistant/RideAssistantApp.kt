@@ -126,12 +126,13 @@ fun RideAssistantApp(
                         if (RideState.phase == RidePhase.Stopped) onStartRide() else RideService.talk(context)
                     },
                     onStopRide = onStopRide,
+                    // The power button: off -> on, on -> off
+                    onToggleRide = { if (RideState.phase == RidePhase.Stopped) onStartRide() else onStopRide() },
                     // The settings button reopens Customize, so the wake word can be changed any time
                     onOpenSettings = {
                         onStopRide()
                         screen = Screen.Customize
                     },
-                    onOpenMenu = { notAvailableYet(context, "Menu") },
                     // The other tiles get real actions in the next steps
                     onQuickAction = { notAvailableYet(context, it) },
                 )

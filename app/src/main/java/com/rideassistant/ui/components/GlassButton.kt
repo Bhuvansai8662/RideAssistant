@@ -60,6 +60,7 @@ fun GlassIconCircle(
     modifier: Modifier = Modifier,
     size: Dp = 44.dp,
     iconSize: Dp = 22.dp,
+    tint: androidx.compose.ui.graphics.Color = TextPrimary,
     onClick: (() -> Unit)? = null,
 ) {
     GlassCard(
@@ -71,7 +72,7 @@ fun GlassIconCircle(
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = TextPrimary,
+                tint = tint,
                 modifier = Modifier.size(iconSize),
             )
         }

@@ -1,7 +1,7 @@
 // Screen 3: "Ride Mode".
 // Glowing voice orb in the middle, and six quick-action tiles underneath.
 // The status text shows what the background service is really doing (see service/RideState).
-// Tap the orb (or the wake word text) to talk right away; hold the orb to switch Ride Mode off.
+// The power button (top left) switches Ride Mode on and off. Tap the orb (or the wake word text) to talk right away.
 package com.rideassistant.ui.ride
 
 import androidx.compose.foundation.background
@@ -24,7 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Settings
@@ -72,7 +72,7 @@ fun RideScreen(
     heard: String,
     onTalk: () -> Unit,
     onStopRide: () -> Unit,
-    onOpenMenu: () -> Unit = {},
+    onToggleRide: () -> Unit,
     onOpenSettings: () -> Unit = {},
     onQuickAction: (String) -> Unit = {},
 ) {
@@ -84,7 +84,7 @@ fun RideScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(12.dp))
-        TopBar(phase = phase, onOpenMenu = onOpenMenu, onOpenSettings = onOpenSettings)
+        TopBar(phase = phase, onToggleRide = onToggleRide, onOpenSettings = onOpenSettings)
 
         // The orb and greeting take all the free space and stay centered in it
         Column(
@@ -130,9 +130,9 @@ fun RideScreen(
 
 /** The line under the wake word: the assistant's latest message, or a helpful default. */
 private fun subtitleFor(phase: RidePhase, message: String): String = when {
-    phase == RidePhase.Stopped -> message.ifBlank { "Tap the orb to start" }
+    phase == RidePhase.Stopped -> message.ifBlank { "Ride Mode is off.\nTap the power button to start" }
     message.isNotBlank() -> message
-    else -> "How can I help you?\nTap to talk, hold the orb to stop"
+    else -> "How can I help you?\nTap the orb to talk, power button to turn off"
 }
 
 private fun statusFor(phase: RidePhase): Pair<String, Color> = when (phase) {
@@ -144,14 +144,23 @@ private fun statusFor(phase: RidePhase): Pair<String, Color> = when (phase) {
 
 /** Top row: menu button, "Ride Mode / status" in the middle, settings button. */
 @Composable
-private fun TopBar(phase: RidePhase, onOpenMenu: () -> Unit, onOpenSettings: () -> Unit) {
+private fun TopBar(phase: RidePhase, onToggleRide: () -> Unit, onOpenSettings: () -> Unit) {
     val (statusText, statusColor) = statusFor(phase)
 
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GlassIconCircle(Icons.Rounded.GridView, "Menu", onClick = onOpenMenu)
+        // The ON / OFF switch: green when Ride Mode is on, grey when it is off. One tap changes it.
+        val on = phase != RidePhase.Stopped
+        GlassIconCircle(
+            Icons.Rounded.PowerSettingsNew,
+            if (on) "Ride Mode is on. Tap to turn off" else "Ride Mode is off. Tap to turn on",
+            size = 52.dp,
+            iconSize = 28.dp,
+            tint = if (on) SuccessGreen else TextSecondary,
+            onClick = onToggleRide,
+        )
         Column(
             modifier = Modifier.weight(1f),
             horizontalAlignment = Alignment.CenterHorizontally,
