@@ -187,8 +187,8 @@ private fun EarbudsMicCard(on: Boolean, onChange: (Boolean) -> Unit) {
                 CardHeader(
                     icon = Icons.Rounded.Mic,
                     title = "Earbuds mic",
-                    subtitle = if (on) "On: hears you from a pocket. Music sounds like a call while riding."
-                    else "Off: music stays stereo, but the phone must hear you.",
+                    subtitle = if (on) "Automatic: earbuds mic when no song plays. During a song the phone listens."
+                    else "Off: only the phone's mic listens.",
                 )
             }
             Switch(checked = on, onCheckedChange = onChange)

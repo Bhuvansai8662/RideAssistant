@@ -76,6 +76,8 @@ class RideService : Service() {
     private var inCallDetector: WakeWordDetector? = null // listens for "Hey Ride, end call" during a call
     private var callActive = false                        // a call is in progress (dialing or talking)
     private var earbudsMic = true
+    private var usingEarbudsMic = false                 // is the earbuds mic open for the wake word right now?
+    private var musicSeenAt = -MUSIC_QUIET_MS           // when a song was last playing
     private var phoneReceiverRegistered = false
     private var announcedThisRing = false
     private var wakeLock: PowerManager.WakeLock? = null
@@ -115,6 +117,19 @@ class RideService : Service() {
         }
     }
 
+    /** The earbuds mic is used only when no song is playing, because it spoils the music's sound. */
+    private fun earbudsMicWanted(): Boolean {
+        noteMusic()
+        return earbudsMic && android.os.SystemClock.elapsedRealtime() - musicSeenAt >= MUSIC_QUIET_MS
+    }
+
+    private fun noteMusic() {
+        // While the assistant talks, its own voice counts as "music", so don't look then
+        if (audio.isMusicActive && RideState.phase != RidePhase.Speaking) {
+            musicSeenAt = android.os.SystemClock.elapsedRealtime()
+        }
+    }
+
     private fun checkHealth() {
         val now = android.os.SystemClock.elapsedRealtime()
         val phase = RideState.phase
@@ -131,6 +146,12 @@ class RideService : Service() {
                 stopInCallListening()
             }
             val quiet = !isWaitingForAnswer() && !awaitingCallReply
+            // A song started or stopped: switch between the phone's mic and the earbuds' mic
+            if (phase == RidePhase.Listening && quiet && detector != null && earbudsMicWanted() != usingEarbudsMic) {
+                detector?.stop()
+                beginWakeListening()
+                return
+            }
             if (phase == RidePhase.Listening && quiet && detector != null && detector?.isRunning() != true) {
                 beginWakeListening() // it says "Listening" but nothing was listening
                 return
@@ -237,6 +258,7 @@ class RideService : Service() {
                     detector = WakeWordDetector(
                         model, listOf(wakeWord), { onWakeFromDetector() }, ::onDetectorProblem,
                         minConfidence = WAKE_MIN_CONFIDENCE,
+                        farAway = { !usingEarbudsMic },
                         onActivity = ::showActivity,
                     )
                     main.postDelayed(healthCheck, HEALTH_CHECK_MS)
@@ -385,7 +407,9 @@ class RideService : Service() {
 
         // Earbuds mic on: keep it open for the whole ride so "Hey Ride" is heard from a pocket.
         // Off: earbuds go back to normal stereo music and the phone's own mic listens.
-        if (earbudsMic) micRouter?.route() else micRouter?.release()
+        // A song playing keeps the good stereo sound (the phone's mic listens); no song = earbuds mic.
+        usingEarbudsMic = earbudsMicWanted()
+        if (usingEarbudsMic) micRouter?.route() else micRouter?.release()
 
         // Nothing is happening any more: let the music carry on by itself.
         music?.resume()
@@ -892,7 +916,8 @@ class RideService : Service() {
     /** Say something, then run `after` (or simply carry on: listen for the answer, or wait for the wake word). */
     private fun say(text: String, urgent: Boolean = false, after: (() -> Unit)? = null) {
         if (!running) return
-        music?.pause()                        // music waits while we talk and listen
+        noteMusic()
+        music?.pause()                        // music goes low while we talk and listen
         detector?.stop()                      // the mic is only for listening to you...
         listener?.cancel()                    // ...not for hearing ourselves
         main.removeCallbacks(listenWatchdog)
@@ -955,7 +980,8 @@ class RideService : Service() {
         private const val LISTEN_WATCHDOG_MS = 12_000L // longer than Google's own listening time
         private const val WAKE_LOCK_MAX_MS = 10 * 60 * 60 * 1000L // 10 hours is longer than any ride
         private const val CALL_REPLY_WAIT_MS = 25_000L
-        private const val HEALTH_CHECK_MS = 6_000L
+        private const val HEALTH_CHECK_MS = 2_000L
+        private const val MUSIC_QUIET_MS = 5_000L // no song for this long before the earbuds mic opens
         private const val STUCK_MS = 45_000L
         private const val WAKE_MIN_CONFIDENCE = 0.5 // a little easier than for answer/reject, which act on the phone
         private const val UNKNOWN_CALLER_WAIT_MS = 500L // how long to wait for the number before announcing without it

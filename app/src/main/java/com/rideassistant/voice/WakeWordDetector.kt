@@ -26,6 +26,8 @@ class WakeWordDetector(
     private val decoys: List<String> = emptyList(),
     /** How sure the engine must be of each word. Lower = hears you more easily, a few more false alarms. */
     private val minConfidence: Double = WakeResult.MIN_CONFIDENCE,
+    /** True = the phone's own mic is listening (maybe from a pocket), so pick up as much as possible. */
+    private val farAway: () -> Boolean = { false },
     /** Optional: told how loud the mic is (0..1) and the words being picked up, about 5 times a second. */
     private val onActivity: ((level: Float, words: String) -> Unit)? = null,
 ) {
@@ -61,9 +63,12 @@ class WakeWordDetector(
             AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT),
             SAMPLE_RATE, // at least half a second
         )
+        val pocket = farAway()
+        // CAMCORDER is meant for sound from a distance; VOICE_RECOGNITION for a mic near the mouth
+        val source = if (pocket) MediaRecorder.AudioSource.CAMCORDER else MediaRecorder.AudioSource.VOICE_RECOGNITION
         val record = try {
             AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                source,
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
@@ -98,6 +103,7 @@ class WakeWordDetector(
                 var peak = 0
                 for (i in 0 until read) peak = maxOf(peak, kotlin.math.abs(chunk[i].toInt()))
                 val gain = when {
+                    pocket && peak < 1_200 -> 8
                     peak < 2_500 -> 4
                     peak < 8_000 -> 2
                     else -> 1
